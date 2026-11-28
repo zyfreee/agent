@@ -598,7 +598,12 @@ export function createLlmClient({ getSettings, getContext, fetchImpl, capture = 
             const options = rawPrompt
                 ? { prompt: [{ role: 'system', content: system }, { role: 'user', content: user }], quietToLoud: false, trimNames: false }
                 : { quietPrompt: `${system}\n\n${user}` };
-            if (jsonSchema && typeof jsonSchema === 'object') options.jsonSchema = jsonSchema;
+            // 酒馆路径一律不带结构化约束（jsonSchema）：它会经酒馆服务端转成 response_format（自定义/中转源
+            // 还会被塞一条 schema 系统消息），中转站对这套组合常给 400 或 200＋空回——用户口径 2026-11-29：
+            // TT 酒馆＋中转下简略版总结算每轮必空回，就是这路调用触发的。各调用的提示词本就强制「只输出 JSON」，
+            // 解析端 extractJson 容忍围栏与废话，从不依赖 response_format；口径与 NPC 私聊回顾/主动联系的
+            // 既有规避一致（index.js 两处「酒馆路径不传 schema」）。直连方案路径的请求体本就不带 schema 字段。
+            // 调用点的 jsonSchema 入参保留不动：它是给将来直连路径启用结构化输出留的口子，酒馆路径忽略。
             // 输出长度是酒馆官方支持的覆盖项（responseLength）：生成期间临时换，结束自动还原。
             if (maxTokensSet) options.responseLength = maxTokens;
             // 温度/top_p/惩罚项没有单次参数，只能临时改酒馆“聊天补全”的采样设置，生成完立刻还原。

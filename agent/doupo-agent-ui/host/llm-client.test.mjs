@@ -72,6 +72,23 @@ const interpreted = await viaTavern.interpret({ input: '我要修炼', state: {}
 assert.match(seenPrompt, /玩家消息：我要修炼/);
 assert.equal(interpreted.effects[0].value, 5);
 
+// —— 酒馆路径必须丢弃 jsonSchema：它会经酒馆服务端转成 response_format（中转源还加 schema 系统消息），
+//    中转站对这套组合常给 400 或 200＋空回（TT 酒馆＋中转下简略版总结算每轮必空回的根源）。
+//    调用点传了 schema 也不得出现在发给酒馆的请求里；解析靠提示词强制纯 JSON＋extractJson 兜底。 ——
+let tavernSchemaSeen = '未调用';
+const schemaSpyContext = {
+    async generateQuietPrompt(options = {}) {
+        tavernSchemaSeen = options?.jsonSchema ?? null;
+        return '{"note":"ok"}';
+    },
+};
+const schemaSpyClient = createLlmClient({
+    getSettings: () => ({ llm: { mode: 'tavern', timeoutMs: 5000 } }),
+    getContext: () => schemaSpyContext,
+});
+await schemaSpyClient.complete({ system: 's', user: 'u', jsonSchema: { type: 'object' } });
+assert.equal(tavernSchemaSeen, null, '酒馆路径必须丢弃 jsonSchema，不发给中转');
+
 // —— 静默飞行标志：酒馆连接调用期间 isQuietBusy 必须为真，收尾后（含事件缓冲）回落 ——
 const busySamples = [];
 const slowContext = {
