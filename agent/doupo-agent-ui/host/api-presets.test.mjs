@@ -64,6 +64,11 @@ assert.equal(blank.temperature, 0);
 assert.equal(normalizeApiPreset(null), null);
 assert.equal(normalizeApiPreset('x'), null);
 
+// ---------- 流式输出开关：默认不勾＝非流式，勾了存 true，垃圾值当 false ----------
+assert.equal(blank.stream, false, '默认非流式（老档零变化）');
+assert.equal(normalizeApiPreset({ stream: true }).stream, true, '勾了存 true');
+assert.equal(normalizeApiPreset({ stream: 'yes' }).stream, false, '非布尔垃圾值一律当 false');
+
 // ---------- normalizeApiPresets：上限 + id 去重 ----------
 const many = Array.from({ length: API_PRESETS_MAX + 5 }, (_, index) => ({ id: `k${index}`, name: `n${index}` }));
 const capped = normalizeApiPresets(many);
@@ -110,6 +115,11 @@ assert.equal(full.frequencyPenalty, 0.5);
 assert.deepEqual(full.extraBody, { top_k: 20 });
 assert.deepEqual(full.excludeBody, ['frequency_penalty']);
 assert.deepEqual(full.headers, { 'X-Title': 'doupo' });
+assert.equal(full.custom.stream, undefined, '没勾流式的方案不带 stream 字段（非流式原行为）');
+
+// ---------- presetToOverrides：流式开关跟方案走 ----------
+const streaming = presetToOverrides(normalizeApiPreset({ baseUrl: 'https://x/v1', model: 'm', stream: true }));
+assert.equal(streaming.custom.stream, true, '勾了流式，custom 里带 stream:true 供 llm-client 直连分支读取');
 
 // ---------- presetToOverrides：0/空 ＝ 不指定，附加参数解析失败就不带 ----------
 const sparse = presetToOverrides(normalizeApiPreset({ baseUrl: 'https://x/v1', temperature: 0, maxTokens: 0, topP: 0, includeBody: '{"top_k": 20', excludeBody: ' junk line ', headers: '' }));

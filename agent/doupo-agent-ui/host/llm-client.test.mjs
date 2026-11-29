@@ -862,4 +862,73 @@ const defaultClient = createLlmClient({
 });
 assert.equal(await defaultClient.complete({ system: 's', user: 'u', overrides: { connection: 'tavern' } }), 'from-tavern-default');
 
+// —— 直连流式输出（API 方案勾「流式输出」，用户口径 2026-11-29）：请求体带 stream:true，
+//    SSE 按 delta.content 拼装全文；reasoning_content 段不进结果；
+//    上游 200+error 帧要转成真正的异常上抛，不许静默拼成空串（TT 酒馆空回问题的教训）。 ——
+function sseResponse(frames) {
+    const encoder = new TextEncoder();
+    let index = 0;
+    return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'text/event-stream' },
+        body: {
+            getReader: () => ({
+                read: async () => (index < frames.length ? { done: false, value: encoder.encode(frames[index++]) } : { done: true }),
+                cancel: async () => {},
+            }),
+        },
+    };
+}
+const streamCalls = [];
+const streamClient = createLlmClient({
+    getSettings: () => ({ llm: { mode: 'custom', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-s', model: 'stream-model', timeoutMs: 5000 } }),
+    fetchImpl: async (url, options) => {
+        streamCalls.push({ url, body: JSON.parse(options.body) });
+        return sseResponse([
+            'data: {"choices":[{"delta":{"content":"你"}}]}\n\n',
+            'data: {"choices":[{"delta":{"reasoning_content":"思考中"}}]}\n\n',
+            'data: {"choices":[{"delta":{"content":"好"}}]}\n\ndata: {"choices":[{"delta":{}}]}\n\n',
+            'data: [DONE]\n\n',
+        ]);
+    },
+});
+const streamed = await streamClient.complete({ system: 's', user: 'u', overrides: { connection: 'custom', custom: { baseUrl: 'https://api.example.com/v1', apiKey: 'sk-s', model: 'stream-model', stream: true } } });
+assert.equal(streamed, '你好', 'SSE delta.content 拼装成全文，reasoning 段不进结果');
+assert.equal(streamCalls[0].body.stream, true, '勾了流式，请求体带 stream:true');
+
+// 中转没理会 stream:true、照发完整 JSON 回包：落回原 JSON 解析路径
+const jsonFallback = createLlmClient({
+    getSettings: () => ({ llm: { mode: 'custom', baseUrl: 'https://api.example.com/v1', model: 'm', timeoutMs: 5000 } }),
+    fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({ choices: [{ message: { content: 'json-ok' } }] }),
+    }),
+});
+assert.equal(await jsonFallback.complete({ system: 's', user: 'u', overrides: { connection: 'custom', custom: { baseUrl: 'https://api.example.com/v1', model: 'm', stream: true } } }), 'json-ok', '回包不是 SSE 时落回 JSON 解析');
+
+// 没勾流式的方案：请求体不带 stream 字段（原行为不变）
+const plainCalls = [];
+const plainClient = createLlmClient({
+    getSettings: () => ({ llm: { mode: 'custom', baseUrl: 'https://api.example.com/v1', model: 'm', timeoutMs: 5000 } }),
+    fetchImpl: async (url, options) => {
+        plainCalls.push(JSON.parse(options.body));
+        return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ choices: [{ message: { content: 'plain' } }] }) };
+    },
+});
+await plainClient.complete({ system: 's', user: 'u', overrides: { connection: 'custom', custom: { baseUrl: 'https://api.example.com/v1', model: 'm' } } });
+assert.equal('stream' in plainCalls[0], false, '没勾流式的请求体不带 stream');
+
+// 上游以 200+error JSON 帧送回的错误：转成异常上抛（进体检的失败记录），不是空回
+const errorStreamClient = createLlmClient({
+    getSettings: () => ({ llm: { mode: 'custom', baseUrl: 'https://api.example.com/v1', model: 'm', timeoutMs: 5000 } }),
+    fetchImpl: async () => sseResponse(['data: {"error":{"message":"余额不足"}}\n\n']),
+});
+await assert.rejects(
+    () => errorStreamClient.complete({ system: 's', user: 'u', overrides: { connection: 'custom', custom: { baseUrl: 'https://api.example.com/v1', model: 'm', stream: true } } }),
+    /余额不足/,
+);
+
 console.log('llm client tests passed');

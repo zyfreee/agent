@@ -264,6 +264,10 @@ export function normalizeApiPreset(raw) {
         baseUrl: cleanText(raw.baseUrl, 300),
         apiKey: cleanText(raw.apiKey, 200),
         model: cleanText(raw.model, 200),
+        // 流式输出（用户口径 2026-11-29）：勾了＝直连这套方案时按流式（SSE）收回复，和正文生成
+        // 同一种传输方式。背景：TT 酒馆（TauriTavern）对非流式请求有独立的失败面（quiet 失败 502、
+        // 部分中转对 stream:false 兼容差），勾流式整条绕开。默认不勾＝非流式，老档零变化。
+        stream: raw.stream === true,
         temperature: clampNumber(raw.temperature, { min: 0, max: 2 }),
         maxTokens: clampNumber(raw.maxTokens, { min: 0, max: 32768 }),
         topP: clampNumber(raw.topP, { min: 0, max: 1 }),
@@ -321,6 +325,8 @@ export function presetToOverrides(preset) {
             apiKey: String(normalized.apiKey ?? '').trim(),
             provider: normalized.provider === 'anthropic' || normalized.provider === 'openai' ? normalized.provider : '',
             model: String(normalized.model ?? '').trim(),
+            // 流式输出跟着方案走：llm-client 直连分支读到 stream===true 才按 SSE 收回复。
+            ...(normalized.stream === true ? { stream: true } : {}),
         },
         model: String(normalized.model ?? '').trim() || undefined,
     };

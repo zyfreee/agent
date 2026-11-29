@@ -76,6 +76,51 @@ async function httpErrorWithBody(response, url, apiKey) {
     return error;
 }
 
+/**
+ * 流式回包拼装（API 方案勾了「流式输出」时直连分支专用）：按 SSE 逐行吃 `data:` 帧，
+ * 把每个 choice 的 delta.content 接成全文；reasoning_content 之类非正文段不进结果。
+ * 中转/上游的错误若以 200+error JSON 帧送回，也在这里转成真正的异常上抛，
+ * 不让错误被静默拼成空串（TT 酒馆空回问题的教训）。
+ */
+async function readStreamCompletion(response, signal) {
+    const reader = response.body?.getReader?.();
+    if (!reader) throw new Error('流式响应没有可读内容');
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let content = '';
+    try {
+        while (!signal?.aborted) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let newline;
+            while ((newline = buffer.indexOf('\n')) >= 0) {
+                const line = buffer.slice(0, newline).replace(/\r$/, '');
+                buffer = buffer.slice(newline + 1);
+                if (!line.startsWith('data:')) continue;
+                const data = line.slice(5).trim();
+                if (!data || data === '[DONE]') continue;
+                let parsed;
+                try { parsed = JSON.parse(data); } catch { continue; }
+                if (parsed?.error) {
+                    const message = typeof parsed.error === 'string'
+                        ? parsed.error
+                        : String(parsed.error?.message ?? JSON.stringify(parsed.error));
+                    throw new Error(message);
+                }
+                const choice = Array.isArray(parsed?.choices) ? parsed.choices[0] : null;
+                const piece = typeof choice?.delta?.content === 'string'
+                    ? choice.delta.content
+                    : typeof choice?.message?.content === 'string' ? choice.message.content : '';
+                if (piece) content += piece;
+            }
+        }
+    } finally {
+        try { await reader.cancel(); } catch { /* 流已结束的取消报错，忽略 */ }
+    }
+    return content;
+}
+
 /** Pulls the first JSON object out of a model reply, tolerating fences and chatter. */
 export function extractJson(raw) {
     if (typeof raw !== 'string' || !raw.trim()) throw new Error('模型没有返回内容');
@@ -498,7 +543,7 @@ export function createLlmClient({ getSettings, getContext, fetchImpl, capture = 
         }
         // 这一次调用自带的自定义接口：地址优先用它，密钥/服务商/模型缺哪项就沿用全局。
         const own = hint === 'custom' && custom && typeof custom === 'object' && typeof custom.baseUrl === 'string' && custom.baseUrl.trim()
-            ? { ...llm, baseUrl: custom.baseUrl.trim(), apiKey: typeof custom.apiKey === 'string' && custom.apiKey.trim() ? custom.apiKey.trim() : llm.apiKey, provider: custom.provider || llm.provider, model: typeof custom.model === 'string' && custom.model.trim() ? custom.model.trim() : llm.model }
+            ? { ...llm, baseUrl: custom.baseUrl.trim(), apiKey: typeof custom.apiKey === 'string' && custom.apiKey.trim() ? custom.apiKey.trim() : llm.apiKey, provider: custom.provider || llm.provider, model: typeof custom.model === 'string' && custom.model.trim() ? custom.model.trim() : llm.model, ...(custom.stream === true ? { stream: true } : {}) }
             : null;
         // 设置页的“跟随酒馆 / 自定义”优先；旧版布尔开关只在没写 mode 时兜底。
         const mode = hint === 'custom' || hint === 'tavern' ? hint
@@ -654,6 +699,10 @@ export function createLlmClient({ getSettings, getContext, fetchImpl, capture = 
         else signal?.addEventListener('abort', onAbort, { once: true });
         // Anthropic 兼容接口走 /v1/messages，鉴权头、请求体和返回结构都和 OpenAI 不同。
         const isAnthropic = llm.provider === 'anthropic';
+        // 流式输出（API 方案开关，用户口径 2026-11-29）：勾了且是 OpenAI 兼容协议才按流式发；
+        // Anthropic 格式暂不支持流式，保持非流式。跟随酒馆的路径不受这个开关影响（ST 静默生成
+        // 天生非流式）——勾流式的意义正是绕开 TT 酒馆的非流式失败面和中转对 stream:false 的兼容差。
+        const wantStream = !isAnthropic && llm.stream === true;
         const base = String(llm.baseUrl).replace(/\/+$/, '');
         const url = isAnthropic
             ? (base.endsWith('/v1') ? `${base}/messages` : `${base}/v1/messages`)
@@ -692,6 +741,8 @@ export function createLlmClient({ getSettings, getContext, fetchImpl, capture = 
                 ...(Number.isFinite(effectiveFrequency) ? { frequency_penalty: effectiveFrequency } : {}),
                 messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
             };
+        // 流式方案：请求体带 stream:true（附加参数仍最后套用，方案里显式写 stream 的优先）。
+        if (wantStream) body.stream = true;
         // 方案带的附加参数最后套用（酒馆同序：先并进主体，再排除，再覆盖标头）。
         applyRequestExtras(body, headers, readRequestExtras(overrides));
         let payload;
@@ -704,6 +755,11 @@ export function createLlmClient({ getSettings, getContext, fetchImpl, capture = 
                     body: JSON.stringify(body),
                 });
                 if (!response?.ok) throw await httpErrorWithBody(response, url, apiKey);
+                // 流式回包（content-type 是 SSE）按流逐段拼装；中转没理会 stream:true 照发完整
+                // JSON 的，落回原解析路径，两种都能吃。
+                if (wantStream && /text\/event-stream/i.test(String(response.headers?.get?.('content-type') ?? ''))) {
+                    return readStreamCompletion(response, controller.signal);
+                }
                 return response.json();
             })(), timeoutMs, signal, () => controller.abort());
         } catch (error) {
@@ -720,9 +776,11 @@ export function createLlmClient({ getSettings, getContext, fetchImpl, capture = 
         } finally {
             signal?.removeEventListener('abort', onAbort);
         }
-        const content = isAnthropic
-            ? (Array.isArray(payload?.content) ? payload.content.filter(part => part?.type === 'text' && typeof part.text === 'string').map(part => part.text).join('') : undefined)
-            : payload?.choices?.[0]?.message?.content;
+        const content = typeof payload === 'string'
+            ? payload // 流式拼装完的全文（readStreamCompletion 直接返回字符串）
+            : isAnthropic
+                ? (Array.isArray(payload?.content) ? payload.content.filter(part => part?.type === 'text' && typeof part.text === 'string').map(part => part.text).join('') : undefined)
+                : payload?.choices?.[0]?.message?.content;
         if (typeof content !== 'string' || !content.trim()) throw new Error('模型返回内容为空');
         return content;
     }
