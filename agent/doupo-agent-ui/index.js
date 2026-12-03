@@ -59,7 +59,7 @@ import { detectStVersion, isSupportedStVersion, isTauriTavern, MIN_ST_VERSION } 
 import { API_PRESETS_MAX, parseYamlBlock, presetToOverrides } from './host/api-presets.js';
 import { createMessageAdapter } from './host/message-adapter.js';
 import { createPromptInjection } from './host/prompt-injection.js';
-import { stripGlobalDisplayRegexScripts, ensureScopedDisplayRegexScripts, isDoupoCard } from './host/display-regex.js';
+import { stripGlobalDisplayRegexScripts, ensureScopedDisplayRegexScripts, isDoupoCard, isUiFloorCard, isAgentCard, scopedScriptsFor, VEIL_VISIBLE_FLOORS } from './host/display-regex.js';
 import { loadWorldbookEntries, summarizeWorldbookEntries } from './narrative/worldbook-source.js';
 import { createFactsIndex } from './narrative/facts-index.js';
 import { createFactsSelector, DEFAULT_MAX_PICKS, LOOKUP_RULES, SELECT_RULES } from './narrative/facts-select.js';
@@ -92,6 +92,7 @@ import { sameSelfState, sameMemoryState, selfStateFromTables, memoryStateFromTab
 const EXTENSION_ID = 'doupo-agent-ui';
 const ROOT_ID = `${EXTENSION_ID}-root`;
 const STYLE_ID = `${EXTENSION_ID}-style`;
+const FONT_LINK_ID = `${EXTENSION_ID}-fonts`;
 const CAPABILITY_ID = `${EXTENSION_ID}-capabilities`;
 const SETTINGS_BUTTON_ID = `${EXTENSION_ID}-settings-button`;
 const SETTINGS_PANEL_ID = `${EXTENSION_ID}-settings-panel`;
@@ -201,9 +202,11 @@ async function installDisplayRegex() {
         try {
             const character = resolveCurrentCharacter(context);
             const chid = Array.isArray(context.characters) ? context.characters.indexOf(character) : -1;
-            if (character && isDoupoCard(character) && chid >= 0 && typeof context.writeExtensionField === 'function') {
+            /* v1.26：两张斗破系卡都认（老卡＝斗破卡，新卡＝0层大前端），各装各的那一套：
+               老卡全套六条，新卡只装「楼层帷幕 / 远楼层不进提示词 / 变量申报收纳」三条。 */
+            if (character && isAgentCard(character) && chid >= 0 && typeof context.writeExtensionField === 'function') {
                 const existing = character?.data?.extensions?.regex_scripts;
-                const result = ensureScopedDisplayRegexScripts(existing);
+                const result = ensureScopedDisplayRegexScripts(existing, { scripts: scopedScriptsFor(character) });
                 if (result.added.length) {
                     await context.writeExtensionField(chid, 'regex_scripts', result.scripts);
                     addedScoped = result.added.length;
@@ -317,6 +320,8 @@ function bindHostLifecycle() {
             try { refreshMemoryPage(); } catch { /* 同上 */ }
             void syncWorldbookIndex();
             refreshChatShape();
+            /* v1.29：换聊天/换角色时球该不该露要重算——0层大前端卡藏球、别的卡按开关显示。 */
+            try { applyAppearance(); } catch { /* 面板未就绪时忽略 */ }
         };
         context.eventSource.on(chatChanged, handler);
         hostLifecycleBindings.push({ event: chatChanged, handler });
@@ -5399,7 +5404,11 @@ function globalReadFloors() {
     const context = getHostContext();
     const character = context?.characters?.[context?.characterId];
     const bound = regexHiddenFloorBound(character?.data?.extensions?.regex_scripts);
-    return bound ?? 8;
+    if (bound) return bound;
+    /* v1.26：0层大前端卡不靠正则收楼（整楼由卡内大前端接管），卡上自然读不到可见窗口；
+       这类卡沿用 Agent 自己的四楼口径，别掉回 8——否则功能会把屏幕上看不见的旧楼全读一遍。 */
+    if (isUiFloorCard(character)) return VEIL_VISIBLE_FLOORS;
+    return 8;
 }
 
 /** 决定调用的世界书侧输入：直接拿原著资料本轮注入通道里的现成内容（选条流程的产物），
@@ -7846,6 +7855,155 @@ export const doupoAgent = Object.freeze({
     audit: agentAuditLog,
     beginTask: task => agentCoordinator.begin(task),
     updateTask: (taskId, status, fields) => agentCoordinator.update(taskId, status, fields),
+    /**
+     * 悬浮球信息面的「数据 + 控制面」原样开给卡内大前端。
+     *
+     * 卡里的左右功能区要跟悬浮球一比一（同一套行/栏目、同一套开关与重roll），
+     * 唯一可靠的做法是把 orb-hud 折好的 view 模型与 ORB_PANEL_CONTROLS 的入口
+     * 原样交出去，而不是在大前端另写一份取数逻辑——那样两边迟早会走样。
+     * 这里只做纯数据与薄封装：调用即执行，不在这里加任何新语义。
+     */
+    orb: Object.freeze({
+        /** 十四个信息窗的完整 view 模型（title/summary/apiMode/rows/lists）。 */
+        panels: () => buildOrbPanels(collectOrbData()),
+        /** 每窗顶部的控制条描述：开关路径、重roll 按钮名、本地动作按钮名。 */
+        controls: () => Object.fromEntries(Object.entries(ORB_PANEL_CONTROLS).map(([id, control]) => [id, {
+            setting: control.setting ?? null,
+            title: control.title ?? null,
+            rerolls: (control.rerolls ?? []).map(([label]) => label),
+            actions: (control.actions ?? []).map(([label, hint]) => ({ label, hint: hint ?? '' })),
+        }])),
+        /** 总控窗渠道重roll 的 id 表（与 orb-hud 的 MODULE_CHANNELS 对号）。 */
+        channels: () => Object.keys(ORB_OVERVIEW_REROLLS),
+        mode: () => apiMode(),
+        advanced: () => advancedMode(),
+        setting: path => readSettingPath(path),
+        /** 与悬浮球开关同一条写链：updateSetting + 存档 + 重画悬浮球。 */
+        setSetting: (path, value) => {
+            const result = updateSetting(path, value);
+            void Promise.resolve(hostStorage.saveSettings()).catch(() => { /* 保存失败下次改动会再试 */ });
+            syncOrbHud();
+            return result.status;
+        },
+        rerollPanel: (id, label) => {
+            const hit = (ORB_PANEL_CONTROLS[id]?.rerolls ?? []).find(([text]) => text === label);
+            return hit ? hit[1]() : undefined;
+        },
+        actionPanel: (id, label) => {
+            const hit = (ORB_PANEL_CONTROLS[id]?.actions ?? []).find(([text]) => text === label);
+            return hit ? hit[2]() : undefined;
+        },
+        rerollChannel: id => (ORB_OVERVIEW_REROLLS[id] ? ORB_OVERVIEW_REROLLS[id]() : undefined),
+        /** 条目详情小卡的数据模型（与点悬浮球里那一行弹出的是同一份）。 */
+        detail: ref => buildOrbItemPopModel(ref),
+        /** 人物小卡：悬浮球点人物簿那一行弹的档案。 */
+        npcDetail: name => {
+            const record = agentNpcLedger.get(name);
+            return record ? buildOrbNpcPopModel(record) : null;
+        },
+        /** 「待他来找你」那一条点下去不是看详情，是直接应约开聊（与悬浮球同一条路径）。 */
+        acceptReachout: id => acceptNpcReachout(id),
+        /** 主动联系立刻排一次（悬浮球靠定时器，卡内给一个「现在就跑」的入口）。 */
+        reachoutTick: () => runNpcReachoutTick(),
+        /** 人物簿「按世界书补空」与「手动记一笔」的可见入口（原先只有内部函数）。 */
+        npcExtract: options => runNpcLedgerExtract(options ?? {}),
+        npcPatch: (payload, context) => applyNpcLedgerPayload(payload, context ?? {}),
+        /** 数据镜像「从数据库取回」：悬浮球 mirror 窗那个 adopt。 */
+        dbAdopt: () => Promise.all([adoptSelfFromDb(), adoptMemoryFromDb()]),
+        /** 行动结算：强制写一次判定（悬浮球总控 action 渠道重roll 的同一函数）。 */
+        settleWrite: options => writeSettleAdjudicationForPrompt(typeof options === 'object' && options ? options : {}),
+        /** 打开 Agent 设置面板并切到指定页：与悬浮球「系统」图标同一条路径（openSettingsPanel + 点导航）。 */
+        openPanel: (page, modalOpen) => openAgentPage(page || 'overview', modalOpen || ''),
+        /**
+         * v1.26：楼层口径自查——面板「默认读几楼」到底生效成多少、卡上装了几条楼层正则、
+         * 当前聊天到第几楼。卡内设置窗把它打在提示行上，探针也用它验收。
+         */
+        floorInfo: () => {
+            const context = getHostContext();
+            const character = context?.characters?.[context?.characterId];
+            const scripts = character?.data?.extensions?.regex_scripts;
+            const names = Array.isArray(scripts) ? scripts.map(script => String(script?.scriptName ?? '')) : [];
+            const chat = Array.isArray(context?.chat) ? context.chat : [];
+            return {
+                card: String(character?.name ?? ''),
+                isUiFloorCard: isUiFloorCard(character),
+                setting: Number(currentSettings().readFloors) || 0,
+                readWindow: globalReadFloors(),
+                bound: regexHiddenFloorBound(scripts),
+                chatLen: chat.length,
+                lastFloor: chat.length ? chat.length - 1 : -1,
+                floorScripts: names.filter(name => name.includes('楼层') || name.includes('变量申报')),
+            };
+        },
+        /** 「可对话的人」点下去是找他聊（与悬浮球同一条路径）。 */
+        npcChat: name => openNpcChatFromLedger(name),
+        /**
+         * v1.24：卡内对话页要的东西——开聊之后不走悬浮球那个浮动小窗，改由卡内自己画。
+         * 这里给出「当前会话 + 往来记录」与「发一句」两个入口，走的仍是 runNpcChatTurn 同一条链路
+         * （同样的档案喂料、同样的模型调用、同样的落档回写），只是渲染在卡内。
+         */
+        npcChatState: () => ({
+            enabled: npcChatSettings().enabled === true,
+            active: npcChatActive
+                ? { name: npcChatActive.name, channel: npcChatActive.channel, busy: npcChatActive.busy === true }
+                : null,
+            history: npcChatActive ? npcChatSession(npcChatActive.name).history.slice(-60) : [],
+        }),
+        npcChatSend: text => runNpcChatTurn(String(text ?? '')),
+        npcChatClose: () => { closeNpcChatWindow(); return { status: 'closed' }; },
+        /**
+         * 纳戒初始化：悬浮球那个「初始化」弹窗的表单字段、预填值与落账路径。
+         *
+         * 悬浮球版弹窗必须 orbState.panelId === 'self' 才肯打开，而大前端里悬浮球是隐藏的
+         * （showOrb=false），所以卡内功能区不能去调那个 DOM 弹窗，只能拿同一份字段清单、
+         * 走同一个 applySelfOps 落账链，在自己这边画一张表单——数据与写入路径都是同一套。
+         */
+        selfInit: Object.freeze({
+            fields: () => ORB_SELF_INIT_FIELDS.map(field => ({
+                key: field.key, label: field.label,
+                ...(field.options ? { options: [...field.options] } : {}),
+                ...(field.kind ? { kind: field.kind } : {}),
+                ...(field.max ? { max: field.max } : {}),
+            })),
+            model: () => {
+                const snapshot = agentSelfRuntime.snapshot();
+                return {
+                    name: snapshot?.profile?.name ?? '', gender: snapshot?.profile?.gender ?? '',
+                    age: snapshot?.profile?.age ?? '', origin: snapshot?.profile?.origin ?? '',
+                    attribute: snapshot?.profile?.attribute ?? '',
+                    realm: snapshot?.realm?.realm ?? '', stage: snapshot?.realm?.stage ?? '',
+                    gold: Number.isInteger(snapshot?.gold) && snapshot.gold > 0 ? String(snapshot.gold) : '',
+                };
+            },
+            /** 与悬浮球提交同一段逻辑：表单值 → 操作集 → applySelfOps（落账 + 存档 + MVU 镜像）。 */
+            submit: async values => {
+                const read = key => String(values?.[key] ?? '').trim();
+                const ops = [];
+                for (const field of ['name', 'gender', 'age', 'origin', 'attribute']) {
+                    const text = read(field);
+                    if (text) ops.push({ op: 'setProfile', field, text });
+                }
+                const realm = read('realm');
+                const stage = read('stage');
+                if (realm || stage) ops.push({ op: 'setRealm', realm, stage });
+                const gold = Number(read('gold'));
+                if (Number.isFinite(gold) && gold > 0) ops.push({ op: 'setGold', amount: Math.floor(gold) });
+                if (!ops.length) return { status: 'empty', message: '先填至少一项再初始化。' };
+                const result = applySelfOps(ops, { source: 'panel' });
+                const saved = result?.persistence ? await Promise.resolve(result.persistence).catch(() => null) : null;
+                syncOrbHud();
+                if (saved && saved.status !== 'saved') return { status: 'unsaved', message: '内存已变更，但存档未保存；请直接重试初始化保存。' };
+                const applied = (result?.applied ?? []).map(item => item?.summary ?? '').filter(Boolean);
+                const rejected = (result?.rejected ?? []).map(item => `${item?.field ?? item?.op ?? '?'}：${item?.reason ?? '未生效'}`);
+                return {
+                    status: applied.length ? 'ok' : 'rejected',
+                    message: applied.length
+                        ? `已写入 ${applied.length} 项：${applied.join('；')}${rejected.length ? `。未生效：${rejected.join('；')}` : ''}`
+                        : `未生效：${rejected.join('；') || '原因不明'}`,
+                };
+            },
+        }),
+    }),
 });
 
 function text(value, fallback = '') {
@@ -8627,6 +8785,7 @@ function syncOrbHud() {
     orbElement.dataset.apiMode = apiMode();
     const capsule = orbElement.querySelector('.dai-orb-capsule');
     // 收起＝只剩顶上的球；展开＝球帽 + 可见图标 + 底帽，两态都给显式高度，过渡才连得上。
+    // 新视觉只换皮不动排版：胶囊与图标的几何跟旧主题同一套，高度公式共用。
     if (capsule) capsule.style.height = orbState.collapsed ? '3rem' : `${visibleIcons.length * 2.9 + 3.7}rem`;
     orbElement.querySelector('.dai-orb-ball')?.setAttribute('aria-expanded', orbState.collapsed ? 'false' : 'true');
     const panel = orbElement.querySelector('.dai-orb-panel');
@@ -8855,9 +9014,15 @@ function buildOrbPanelControls(title, id) {
     return strip.children.length ? strip : null;
 }
 
-/** 总控窗调用状态记号：在途转圈、✓/✗/无，纯展示，状态值来自 orb-hud 的行投影。 */
+/** 总控窗调用状态记号：◌ 在途、✓/✗/无。
+ *  v1.29：原来是「转圈」的 CSS 动画小圆环，用户反馈它跟文字基线对不齐（悬在行里东倒西歪），
+ *  要求删掉；这里改成静态的 ◌，状态照样一眼能看出来，但不再转、也不再错位。 */
 function buildOrbCallStatusMark(status) {
-    if (status === 'running') return makeElement('span', 'dai-orb-spin');
+    if (status === 'running') {
+        const busy = makeElement('span', 'dai-orb-mark', '◌');
+        busy.classList.add('is-running');
+        return busy;
+    }
     const mark = makeElement('span', 'dai-orb-mark', status === 'ok' ? '✓' : status === 'failed' ? '✗' : '无');
     mark.classList.add(`is-${status}`);
     return mark;
@@ -9362,6 +9527,72 @@ function openOrbNpcPopup(name) {
     positionOrbNpcPopup();
 }
 
+/**
+ * 人物小卡的纯数据模型：卡片本体与卡内大前端的人物详情弹窗共用这一份，
+ * 免得两处各拼一套字段、慢慢走样（用户要的就是「悬浮球有什么，功能区就照做」）。
+ * 形状与条目详情小卡一致：{ title, sub, chips, favor, groups:[{heading, rows:[[label,value]]}] }。
+ */
+function buildOrbNpcPopModel(record) {
+    if (!record) return null;
+    const favorLog = Array.isArray(record.favorLog) ? record.favorLog : [];
+    const favorValue = Math.round(Number(record.favor) || 0);
+    const moodText = (Array.isArray(record.moods) ? record.moods : [])
+        .map(item => item?.label).filter(Boolean).slice(0, 2).join('、');
+    const subs = [];
+    if (Array.isArray(record.aliases) && record.aliases.length) subs.push(`别名：${record.aliases.join('、')}`);
+    if (Array.isArray(record.titles) && record.titles.length) subs.push(`称号：${record.titles.join('、')}`);
+    const chips = [
+        record.presence === '在场' ? '● 在场' : '○ 不在场',
+        ...(record.importance === '重要' ? ['★ 重要'] : []),
+        ...(record.location ? [`@${record.location}`] : []),
+        ...(record.identity ? [record.identity] : []),
+    ];
+    const groups = [];
+    const bucket = new Map();
+    const popSkip = new Set([...NPC_READ_SKIP, 'identity']);
+    for (const field of NPC_FIELDS) {
+        if (popSkip.has(field.key)) continue;
+        const display = npcProfileReadText(field, record[field.key]);
+        if (!display) continue;
+        if (!bucket.has(field.group)) bucket.set(field.group, []);
+        bucket.get(field.group).push([field.label, display]);
+    }
+    for (const [heading, rows] of bucket) groups.push({ heading, rows });
+    if (favorLog.length) {
+        groups.push({ heading: '好感变化', rows: [...favorLog].reverse().slice(0, 4).map(item => [
+            item.day !== null && item.day !== undefined ? `第${item.day}天` : '—',
+            `${Math.round(Number(item.delta) || 0) > 0 ? '+' : ''}${Math.round(Number(item.delta) || 0)}${typeof item.reason === 'string' && item.reason.trim() ? `（${item.reason.trim()}）` : ''}`,
+        ]) });
+    }
+    const impactRefs = Array.isArray(record.impactRefs) ? record.impactRefs : [];
+    if (impactRefs.length) {
+        groups.push({ heading: '世界影响', rows: [...impactRefs].reverse().slice(0, 6).map(item => [
+            item.day !== null && item.day !== undefined ? `第${item.day}天` : '—',
+            [`#${item.id}`, item.note].filter(Boolean).join(' · '),
+        ]) });
+    }
+    const log = Array.isArray(record.log) ? record.log : [];
+    if (log.length) {
+        groups.push({ heading: '近况', rows: [...log].reverse().slice(0, 3).map(item => [
+            item.day !== null && item.day !== undefined ? `第${item.day}天` : '—',
+            `${item.src === '冷藏' ? '❄ ' : ''}${item.text}`,
+        ]) });
+    }
+    const exp = Array.isArray(record.exp) ? record.exp : [];
+    if (exp.length) {
+        groups.push({ heading: '经历', rows: [...exp].reverse().slice(0, 3).map(item => [
+            item.day !== null && item.day !== undefined ? `第 ${item.day} 天` : '—', item.text,
+        ]) });
+    }
+    return {
+        title: record.name,
+        sub: subs.join('　'),
+        chips,
+        favor: { value: favorValue, label: favorLabel(favorValue) || '未定', delta: Math.round(Number(favorLog.at(-1)?.delta) || 0), mood: moodText },
+        groups,
+    };
+}
+
 /** 小卡内容：抬头（名字/好感/别名称号）+ 角标 + 只挑有内容的字段按组列 + 最近经历与流水。 */
 function buildOrbNpcPopup(record) {
     const pop = makeElement('aside', 'dai-orb-pop');
@@ -9809,18 +10040,75 @@ function disposeOrbHud() {
     orbState = createOrbState();
 }
 
+/* —— 新视觉四主题（青莲墨韵 / 玄铁夜行 / 骨灵寒霜 / 丹塔朱砂）——
+ * 主题 id 与配色取自参考稿；dpx 是样式层的载体类（见 style.css 尾部移植层）。
+ * v1.30：球心那圈会转的虚线斗气旋环（orb-ring）按用户要求撤掉——它对不齐、也不好看；
+ * 四套主题本身保留，只去掉这圈装饰，球心统一用火种图标。 */
+const NEW_VISUAL_THEMES = new Set(['qinglian', 'xuantie', 'guling', 'danta']);
+
 function applyAppearance(settings = currentSettings()) {
     if (typeof document === 'undefined') return;
+    const theme = normalizeTheme(settings.ui?.theme);
     for (const element of [document.getElementById(SETTINGS_PANEL_ID), root]) {
         if (!element) continue;
-        element.dataset.theme = normalizeTheme(settings.ui?.theme);
+        element.dataset.theme = theme;
+        // dpx：新视觉四主题的载体类——style.css 尾部的移植层全部挂在这一个类下，
+        // 经典三主题没有它，零沾染。
+        element.classList.toggle('dpx', NEW_VISUAL_THEMES.has(theme));
         element.classList.toggle('dai-compact', settings.ui?.compact === true);
     }
     if (orbElement) {
-        orbElement.dataset.theme = normalizeTheme(settings.ui?.theme);
-        orbElement.hidden = settings.showOrb === false;
+        orbElement.dataset.theme = theme;
+        orbElement.classList.toggle('dpx', NEW_VISUAL_THEMES.has(theme));
+        orbElement.hidden = settings.showOrb === false || orbHiddenForUiCard();
         applyOrbPosition();
     }
+    // v1.33：卡内楼层美化脚本靠 5 秒轮询读主题，换色会慢一拍（看着像没生效）。
+    // 这里广播一声，卡脚本收到就立刻重画，不等轮询。
+    try {
+        document.dispatchEvent(new CustomEvent('doupo-theme-changed', { detail: { theme } }));
+    } catch { /* 广播失败不影响外观 */ }
+}
+
+/* v1.30：主题单选单独接线（含新视觉四主题）。
+ * 面板里那套通用的 change 委托接管不到这组 radio（点了没反应：设置不落、.dpx 载体类不加），
+ * 这里用捕获阶段直接绑死：写设置 → 存盘 → 立刻套外观 → 回填表单。 */
+if (typeof document !== 'undefined') {
+    document.addEventListener('change', event => {
+        const radio = event.target?.closest?.('input[name="dai-theme"]');
+        if (!radio || !radio.checked) return;
+        const panel = document.getElementById(SETTINGS_PANEL_ID);
+        if (!panel || !panel.contains(radio)) return;
+        const result = updateSetting('ui.theme', radio.value);
+        void Promise.resolve(hostStorage?.saveSettings?.()).catch(() => { /* 存不下下次再写 */ });
+        applyAppearance(result?.value ?? currentSettings());
+        try { syncSettingsForm(); } catch { /* 面板未就绪时忽略 */ }
+    }, true);
+}
+
+/** v1.29 一次性迁移：旧版 0层大前端卡在 boot 里把全局 showOrb 写成了 false，
+ *  结果另一张「斗破苍穹」卡也跟着看不到球。这里把「没被用户亲手拨过」的那种 false
+ *  扶回默认开一次，并记下 ui.orbUserSet，之后一切听用户自己的开关。 */
+function migrateOrbVisibilityOnce() {
+    try {
+        const settings = currentSettings();
+        if (settings?.ui?.orbUserSet === true) return;
+        const wasAutoHidden = settings?.showOrb === false;
+        settings.showOrb = true;
+        settings.ui = { ...(settings.ui ?? {}), orbUserSet: true };
+        void Promise.resolve(hostStorage.saveSettings()).catch(() => {});
+        if (wasAutoHidden) console.info('[doupo-agent] 悬浮球已从「被大前端脚本强制关闭」恢复为默认开启。');
+    } catch { /* 迁移失败不影响主流程，用户手动拨一次也会写 orbUserSet */ }
+}
+
+/** v1.29：0层大前端卡自己的界面已经把信息窗全搬走了，球在那儿只会碍事；
+ *  但另一张「斗破苍穹」卡要球，所以「藏球」必须按卡判定，不能写进全局设置。 */
+function orbHiddenForUiCard() {
+    try {
+        const context = getHostContext();
+        const character = context?.characters?.[context?.characterId];
+        return isUiFloorCard(character);
+    } catch { return false; }
 }
 
 /* ── Agent 能力地图：一屏看全扩展能做什么 ─────────────────
@@ -9992,7 +10280,15 @@ function updateSetting(path, value) {
         if (root && (path === 'enabled' || path === 'showStatusPanel')) {
             root.hidden = !(result.value.enabled && result.value.showStatusPanel);
         }
-        if (orbElement && path === 'showOrb') orbElement.hidden = result.value.showOrb === false;
+        if (orbElement && path === 'showOrb') {
+            /* v1.29：用户亲手拨过这枚开关就记一笔，之后不再被「一次性扶回默认开」的迁移改回去。 */
+            try {
+                const settings = currentSettings();
+                settings.ui = { ...(settings.ui ?? {}), orbUserSet: true };
+                void Promise.resolve(hostStorage.saveSettings()).catch(() => {});
+            } catch { /* 存不下就算了，下次拨动还会再记一次 */ }
+            orbElement.hidden = result.value.showOrb === false || orbHiddenForUiCard();
+        }
         applyAppearance(result.value);
         refreshControlDashboard();
     }
@@ -10037,6 +10333,18 @@ function syncSettingsForm() {
         if (input.type === 'checkbox') input.checked = Boolean(value);
         else if (input.type === 'radio') input.checked = input.value === value;
         else input.value = value == null ? '' : String(value);
+    }
+    /* v1.26：把「实际生效的楼层窗口 / 当前第几楼」打在设置项旁边，
+       省得用户只能靠猜——0层大前端卡留空时窗口是 4 楼，别的卡按正则或 8 楼兜底。 */
+    const floorReadout = panel.querySelector('[data-floor-readout]');
+    if (floorReadout) {
+        try {
+            const context = getHostContext();
+            const chat = Array.isArray(context?.chat) ? context.chat : [];
+            const character = context?.characters?.[context?.characterId];
+            const source = Number(settings.readFloors) > 0 ? '手填' : (isUiFloorCard(character) ? '0层大前端默认' : '卡上正则');
+            floorReadout.textContent = `（当前第 ${chat.length} 楼 · 实际读最近 ${globalReadFloors()} 楼 · 依据：${source}）`;
+        } catch { floorReadout.textContent = ''; }
     }
     // 可编辑提示词：设置里留空时把"当前生效的内置默认"直接铺进输入框，
     // 玩家看到的就是模型实际收到的规则；改了就存自己的，清空则恢复跟随默认。
@@ -10162,8 +10470,12 @@ function applyAdvancedFolds(panel) {
         const section = panel.querySelector(`[data-settings-section="${sectionName}"]`);
         if (!section) continue;
         // 只挑"最外层"的卡：嵌套在别的卡里的（结算自定义判定等）不重复收。
+        // 也不能碰弹窗停靠位（[data-modal-dock]）里的卡：那些是「＋ 添加」弹窗的表单本体，
+        // 标题正好与下面的折叠前缀同名（登记功法 / 记录天材地宝 / 接一个任务…），
+        // 一旦被搬进页面折叠区，弹窗打开就是一片空白（v1.25 修）。
         const cards = [...section.querySelectorAll('.dai-settings-card')]
-            .filter(card => !card.parentElement.closest('.dai-settings-card'));
+            .filter(card => !card.parentElement.closest('.dai-settings-card'))
+            .filter(card => !card.closest('[data-modal-dock]'));
         const matched = cards.filter(card => prefixes.some(prefix => headingOf(card).startsWith(prefix)));
         if (!matched.length) continue;
         const fold = makeElement('details', 'dai-advanced-fold');
@@ -10175,6 +10487,7 @@ function applyAdvancedFolds(panel) {
         // 嵌套在别的卡里的命中卡：同样挪进折叠区，别漏。
         const nested = [...section.querySelectorAll('.dai-settings-card')]
             .filter(card => card.parentElement.closest('.dai-settings-card')
+                && !card.closest('[data-modal-dock]')
                 && !card.closest('.dai-advanced-fold')
                 && prefixes.some(prefix => headingOf(card).startsWith(prefix)));
         for (const card of nested) body.append(card);
@@ -10266,9 +10579,10 @@ function createSettingsPanel() {
                         <div class="dai-module-list" data-module-list></div>
                         <p class="dai-dashboard-note">显示当前会话与分支的任务记录。每次运行都会把结果写进会话状态，刷新页面后仍在。</p>
                         <div class="dai-section-heading"><h3>简单设置</h3></div>
-                        <div class="dai-overview-grid"><label class="dai-overview-switch"><span><b>启用 Agent 总控</b><small>关闭后不会运行回合，也不会写入状态。</small></span><input type="checkbox" data-setting="enabled"></label><label class="dai-overview-switch"><span><b>显示运行反馈</b><small>在右下角显示任务状态与失败原因。</small></span><input type="checkbox" data-setting="showStatusPanel"></label><label class="dai-overview-switch"><span><b>显示悬浮球</b><small>屏幕边上的小球，点开拉成长条，可查看各功能的只读信息。</small></span><input type="checkbox" data-setting="showOrb"></label><label class="dai-overview-switch"><span><b>背景美化</b><small>古卷窗景与焰装——铺在状态栏背后的那层整窗背景。关闭后聊天窗回归你自己的酒馆美化；观世牌、备料、落账这些状态栏照常在。需卡内美化脚本 v6.20 及以上配合，拨了约 5 秒生效。</small></span><input type="checkbox" data-setting="ui.bgDress"></label></div>
-                        <fieldset class="dai-theme-picker"><legend>界面颜色</legend><label class="dai-theme-option"><input type="radio" name="dai-theme" value="gilt" data-setting="ui.theme"><span class="dai-theme-swatch" data-swatch="gilt" aria-hidden="true"></span><b>暗金</b></label><label class="dai-theme-option"><input type="radio" name="dai-theme" value="graphite" data-setting="ui.theme"><span class="dai-theme-swatch" data-swatch="graphite" aria-hidden="true"></span><b>玄铁</b></label><label class="dai-theme-option"><input type="radio" name="dai-theme" value="parchment" data-setting="ui.theme"><span class="dai-theme-swatch" data-swatch="parchment" aria-hidden="true"></span><b>米纸</b></label></fieldset>
-                        <p class="dai-dashboard-note">只改变 Agent 界面，不改变酒馆整体配色。</p>
+                        <div class="dai-overview-grid"><label class="dai-overview-switch"><span><b>启用 Agent 总控</b><small>关闭后不会运行回合，也不会写入状态。</small></span><input type="checkbox" data-setting="enabled"></label><label class="dai-overview-switch"><span><b>显示运行反馈</b><small>在右下角显示任务状态与失败原因。</small></span><input type="checkbox" data-setting="showStatusPanel"></label><label class="dai-overview-switch"><span><b>显示悬浮球</b><small>屏幕边上的小球，点开拉成长条，可查看各功能的只读信息。0层大前端那张卡的信息窗已全搬进左右功能区，球在那张卡上会自动收起（按卡判定，不影响别的卡）。</small></span><input type="checkbox" data-setting="showOrb"></label><label class="dai-overview-switch"><span><b>背景美化</b><small>古卷窗景与焰装——铺在状态栏背后的那层整窗背景。关闭后聊天窗回归你自己的酒馆美化；观世牌、备料、落账这些状态栏照常在。需卡内美化脚本 v6.20 及以上配合，拨了约 5 秒生效。</small></span><input type="checkbox" data-setting="ui.bgDress"></label></div>
+                        <fieldset class="dai-theme-picker"><legend>界面颜色</legend><label class="dai-theme-option"><input type="radio" name="dai-theme" value="gilt" data-setting="ui.theme"><span class="dai-theme-swatch" data-swatch="gilt" aria-hidden="true"></span><b>暗金</b></label><label class="dai-theme-option"><input type="radio" name="dai-theme" value="graphite" data-setting="ui.theme"><span class="dai-theme-swatch" data-swatch="graphite" aria-hidden="true"></span><b>玄铁</b></label><label class="dai-theme-option"><input type="radio" name="dai-theme" value="parchment" data-setting="ui.theme"><span class="dai-theme-swatch" data-swatch="parchment" aria-hidden="true"></span><b>米纸</b></label></fieldset><fieldset class="dai-theme-picker"><legend>新视觉 · 一比一移植参考稿</legend><label class="dai-theme-option"><input type="radio" name="dai-theme" value="qinglian" data-setting="ui.theme"><span class="dai-theme-swatch" data-swatch="qinglian" aria-hidden="true"></span><b>青莲墨韵</b></label><label class="dai-theme-option"><input type="radio" name="dai-theme" value="xuantie" data-setting="ui.theme"><span class="dai-theme-swatch" data-swatch="xuantie" aria-hidden="true"></span><b>玄铁夜行</b></label><label class="dai-theme-option"><input type="radio" name="dai-theme" value="guling" data-setting="ui.theme"><span class="dai-theme-swatch" data-swatch="guling" aria-hidden="true"></span><b>骨灵寒霜</b></label><label class="dai-theme-option"><input type="radio" name="dai-theme" value="danta" data-setting="ui.theme"><span class="dai-theme-swatch" data-swatch="danta" aria-hidden="true"></span><b>丹塔朱砂</b></label></fieldset>
+                        
+                        <p class="dai-dashboard-note">只改变 Agent 界面，不改变酒馆整体配色。新视觉四套（青莲墨韵/玄铁夜行/骨灵寒霜/丹塔朱砂）从 ai_ui.html 视觉参考稿一比一移植：矿石纸墨配色、切角墨框、网点纸与硬投影、衬线题字；上面三套经典配色原样保留。</p>
                         <div class="dai-settings-card"><div class="dai-card-heading"><b>运行口径</b><small>沙盒口径不用世界书：世界常识由内置斗气大陆基线承担，决定喂料与世界书条目一并停用；主线口径一切照旧。</small></div><p class="dai-turn-result" data-runtime-mode role="status">打开本页时读取。</p></div>
                         <div class="dai-settings-card"><div class="dai-card-heading"><b>模型调用体检</b><small>本会话调用量与失败统计（可"清零"重计）。主文生成与天之音·时间召回走酒馆本体/数据库脚本，不经过扩展，这里看不到。空回（接口通了但没内容）会按下面两个参数自动重试，改完立即生效。逐路的实时成败与失败详情在悬浮球总控窗——失败行 / ✗ 标记点击弹卡。</small></div><div class="dai-setting-grid"><label class="dai-setting-row"><span><b>空回重试次数</b><small>模型调用返回空内容时自动再问几次：0 ＝ 不重试（清空输入框会存成 0，等于关掉重试），负数或非整数按默认 1 处理。只对空回重试，报错（限流 429、超时等）仍然立刻上抛。</small></span><input type="number" min="0" step="1" data-setting="llm.emptyRetry" placeholder="默认 1"></label><label class="dai-setting-row"><span><b>重试间隔（秒）</b><small>两次尝试之间等多久。站点有 RPM 限制就把这里调大（比如 15～30），别让重试把额度烧光；0、负数或留空都按默认 0.6 秒。</small></span><input type="number" min="0" step="0.1" data-setting="llm.emptyRetryWait" placeholder="默认 0.6"></label></div><p class="dai-turn-result" data-calllog-summary role="status">打开本页时读取。</p><div class="dai-setting-row dai-setting-actions"><button type="button" class="dai-button dai-button-ghost" data-calllog-clear>清零</button></div></div>
                         <div class="dai-settings-card"><div class="dai-card-heading"><b>卡面脚本</b><small>首楼"开始创建身份"由卡内脚本接管；换设备或换人导入后点不动，多半是它没启用。</small></div><p class="dai-state-strip" data-cover-script-status>还没有检测。</p></div>
@@ -10280,7 +10594,7 @@ function createSettingsPanel() {
                     </section>
                                         <section class="dai-settings-page" data-settings-section="hub" role="tabpanel" hidden>
                         <div class="dai-page-heading"><h3>模型设置</h3><p>扩展会发起的每一次独立模型调用，在这一页只回答一个问题：这个功能用哪套方案。方案（地址、密钥、模型、采样参数、附加参数）在「API设置」页维护，改方案下一轮调用就生效；不绑方案＝跟随酒馆主连接。各功能的提示词不在这一页——到对应功能页里改。</p></div>
-                        <div class="dai-settings-card dai-api-mode-card"><div class="dai-card-heading"><b>调用版本</b><small>简略版＝备料三路并成一次「素材总挑选」、记账五路并成一次「总结算」，一轮最多 3 次模型调用（进阶增强关闭）；完整版＝每个功能各一路调用（原有行为，进阶增强关闭）；进阶版＝完整版逐路管线，再叠上全部进阶增强（难度骰子、正文核验、一致性体检、人物关系网、开局摘要、剧情账本决定、语义检索）。切换立即生效，下一轮开始按新版本跑；各版各自记住自己的方案绑定，互不覆盖。</small></div><div class="dai-api-mode-switch" role="radiogroup" aria-label="调用版本"><button type="button" class="dai-api-mode-option" data-api-mode="lite"><b>简略版</b><small>合并调用省次数</small></button><button type="button" class="dai-api-mode-option" data-api-mode="full"><b>完整版</b><small>每功能一路调用</small></button><button type="button" class="dai-api-mode-option" data-api-mode="advanced"><b>进阶版</b><small>完整版＋进阶增强</small></button></div></div><div class="dai-settings-card"><div class="dai-card-heading"><b>功能读取楼层数（全局默认）</b><small>各功能的"看最近几楼 / 喂最近几楼"没单独填就用这个。留空或 0＝自动跟随当前角色卡自带的"整楼隐藏"正则深度：提示词侧清空的正则、显示侧清空的正则都算；扩展自装的「旧楼层隐去」帷幕按屏幕上实际保留的楼数（最近四楼）算——屏幕和主提示词看不见的楼层，功能调用默认就不读。卡上没有这类正则时回落 8；只看角色脚本，不看全局正则；想多喂楼就在这里手动填，单独填的优先。功能调用读楼层本身会按主提示词同款口径套用角色正则，再把显示侧清空类正则（变量申报收纳、召回导语收纳这类替换成空的）也剥掉——被隐藏的块不进功能调用，被整楼隐藏的楼层自动剔除。正文后的调用（人物/世界/影响/纳戒/记忆记账、核验、体检）只读「用户输入＋正文」两楼、全文不截，不看这个数。</small></div><label class="dai-setting-row"><span><b>默认读几楼</b><small>想单独调某个功能，去该功能页填自己的楼数即可，单独填的优先。</small></span><input type="number" min="1" step="1" data-setting="readFloors" placeholder="留空或 0＝跟随角色正则"></label></div>
+                        <div class="dai-settings-card dai-api-mode-card"><div class="dai-card-heading"><b>调用版本</b><small>简略版＝备料三路并成一次「素材总挑选」、记账五路并成一次「总结算」，一轮最多 3 次模型调用（进阶增强关闭）；完整版＝每个功能各一路调用（原有行为，进阶增强关闭）；进阶版＝完整版逐路管线，再叠上全部进阶增强（难度骰子、正文核验、一致性体检、人物关系网、开局摘要、剧情账本决定、语义检索）。切换立即生效，下一轮开始按新版本跑；各版各自记住自己的方案绑定，互不覆盖。</small></div><div class="dai-api-mode-switch" role="radiogroup" aria-label="调用版本"><button type="button" class="dai-api-mode-option" data-api-mode="lite"><b>简略版</b><small>合并调用省次数</small></button><button type="button" class="dai-api-mode-option" data-api-mode="full"><b>完整版</b><small>每功能一路调用</small></button><button type="button" class="dai-api-mode-option" data-api-mode="advanced"><b>进阶版</b><small>完整版＋进阶增强</small></button></div></div><div class="dai-settings-card"><div class="dai-card-heading"><b>功能读取楼层数（全局默认）</b><small>各功能的"看最近几楼 / 喂最近几楼"没单独填就用这个。留空或 0＝自动跟随当前角色卡自带的"整楼隐藏"正则深度：提示词侧清空的正则、显示侧清空的正则都算；扩展自装的「旧楼层隐去」帷幕按屏幕上实际保留的楼数（最近四楼）算——屏幕和主提示词看不见的楼层，功能调用默认就不读。卡上没有这类正则时回落 8；只看角色脚本，不看全局正则；想多喂楼就在这里手动填，单独填的优先。功能调用读楼层本身会按主提示词同款口径套用角色正则，再把显示侧清空类正则（变量申报收纳、召回导语收纳这类替换成空的）也剥掉——被隐藏的块不进功能调用，被整楼隐藏的楼层自动剔除。正文后的调用（人物/世界/影响/纳戒/记忆记账、核验、体检）只读「用户输入＋正文」两楼、全文不截，不看这个数。</small></div><label class="dai-setting-row"><span><b>默认读几楼</b><small>想单独调某个功能，去该功能页填自己的楼数即可，单独填的优先。0层大前端这张卡由卡面自己收楼，留空时沿用 Agent 的四楼口径。<b data-floor-readout class="dai-floor-readout"></b></small></span><input type="number" min="1" step="1" data-setting="readFloors" placeholder="留空或 0＝跟随角色正则"></label></div>
                         <div data-api-mode-section="advanced" hidden>
                         <div class="dai-settings-card"><div class="dai-card-heading"><b>进阶功能一览</b><small>进阶版＝完整版逐路管线，再叠上学 GitHub 仓库的全部增强，只有进阶版生效，切回完整版/简略版整体静默。各卡位置：难度骰子与变数在「行动结算」页；正文核验在「原著资料」页；一致性体检、人物关系网、传播传闻在「人物簿」页；记忆体检、按人整合、开局摘要在「记忆存储」页；剧情账本在「世界运转」页；语义检索在本页下方。每项仍有自己的开关，进阶版只是放行的总闸。</small></div><ul class="dai-status-list"><li><b>记忆混合检索打分</b><span>钥匙/引文/标题/词面/时间邻近/重要度多路合分排序（Generative Agents 三因子）；完整版/简略版退回钥匙整词命中的旧排序</span></li><li><b>记忆写入查重</b><span>共钥匙且词面相似 ≥0.85 的复述在写入时拦住（MemPalace）；旧口径只查同层同文</span></li><li><b>记忆体检</b><span>孤立钥匙、目录覆盖率、疑似矛盾对的纯本地统计卡</span></li><li><b>按人整合＋相关记忆跳转</b><span>跨账本时间线与共钥匙详情跳转（A-MEM）</span></li><li><b>开局摘要（wake-up）</b><span>切聊天后第一条回复前一次跨账本交底，只注一次</span></li><li><b>语义向量检索</b><span>embeddings 端点叠加余弦相似度，失败静默退回纯本地检索</span></li><li><b>难度＋骰子裁定</b><span>模型报风险档位与带依据修正，脚本掷 d20 对难度判成败，只降不升；波折轮掷变数 Oracle，部分成功补结构化保底代价</span></li><li><b>正文核验（VeriScore 三标签）</b><span>生成后旁路小调用把正文拆成断言对照台账裁决，只记审计不拦正文</span></li><li><b>剧情账本决定</b><span>滚动计划与线索账的自动维护调用，排在世界决定之后</span></li></ul></div>
                         <div class="dai-settings-card"><div class="dai-card-heading"><b>语义检索（可选）</b><small>记忆召回与兜底的语义增强：OpenAI 兼容 /v1/embeddings 独立端点（不走酒馆连接、不绑 API 方案——酒馆连接做不了 embeddings）。开启后混合检索在关键词/词面/时间邻近之外叠加语义相似度，同义改述（"陨落心炎"写成"心火"）也能勾回旧账；没配置时全部走纯本地混合检索，零行为变化。向量按聊天存在浏览器 IndexedDB，落账后后台自动补嵌，改文本或换模型会自动重嵌。</small></div><label class="dai-setting-row dai-setting-toggle"><span><b>启用语义检索</b><small>开关在这里，记忆召回决定与关键词兜底自动吃到相似度加成。</small></span><input type="checkbox" data-setting="memory.embedding.enabled"></label><label class="dai-setting-row"><span><b>接口地址</b><small>如 https://api.example.com/v1（/v1 结尾自动接 /embeddings）。</small></span><input type="text" data-setting="memory.embedding.baseUrl" placeholder="https://api.example.com/v1" spellcheck="false"></label><label class="dai-setting-row"><span><b>密钥</b><small>本地服务（LM Studio 等）可留空。</small></span><input type="password" data-setting="memory.embedding.apiKey" spellcheck="false"></label><label class="dai-setting-row"><span><b>向量模型</b><small>如 text-embedding-3-small / embedding-3 / bge-m3；换模型会自动重嵌。</small></span><input type="text" data-setting="memory.embedding.model" spellcheck="false"></label><div class="dai-setting-row dai-setting-actions"><button type="button" class="dai-button dai-button-ghost" data-memory-vector-rebuild>重建本聊天向量</button><small role="status" data-memory-vector-stats>语义检索未开启。</small></div></div>
@@ -11669,6 +11983,15 @@ function mount() {
         link.href = new URL('./host/style.css', import.meta.url).href;
         document.head.append(link);
     }
+    // 新视觉四主题的展示字体（Noto Serif SC / Noto Sans SC / JetBrains Mono）：渲染后注入，
+    // 不卡解析；与 0层大前端同一做法——能通则换装，不通回退字体栈（载体适配⑦）。
+    if (!document.getElementById(FONT_LINK_ID)) {
+        const fonts = document.createElement('link');
+        fonts.id = FONT_LINK_ID;
+        fonts.rel = 'stylesheet';
+        fonts.href = 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+SC:wght@400;500;600;700;900&family=Noto+Serif+SC:wght@500;600;700;900&display=swap';
+        document.head.append(fonts);
+    }
 
     root = document.getElementById(ROOT_ID);
     if (!root) {
@@ -11684,7 +12007,12 @@ function mount() {
     createSettingsPanel();
     mountOrbHud();
     bindScrollRelay();
+    migrateOrbVisibilityOnce();
     applyAppearance();
+    /* v1.29：页面刚起来时 characterId 可能还没就位，applyAppearance 会误判「不是0层卡」把球露出来；
+       等聊天装载完再算一次（CHAT_CHANGED 有时比扩展绑定更早触发，所以这里补一脚）。 */
+    setTimeout(() => { try { applyAppearance(); } catch { /* 忽略 */ } }, 1500);
+    setTimeout(() => { try { applyAppearance(); } catch { /* 忽略 */ } }, 5000);
     loadSettingEntries();
     inlineSettingsAttempts = 0;
     observeInlineSettingsContainer();
@@ -12511,7 +12839,12 @@ function refreshMemoryVectorStats(panel) {
     void agentMemoryVectors.stats(agentMemoryRuntime.snapshot()).then(stats => {
         vectorStats.textContent = `已向量化 ${stats.embedded}/${stats.total}（模型 ${stats.model || '未填'}），落账后后台自动补嵌。`;
     }).catch(() => {
-        vectorStats.textContent = '向量统计不可用。';
+        /* v1.27：不再只写「不可用」——把向量客户端记下的真实原因带出来，
+           最常见的是端点没开跨域，浏览器直连被拦。 */
+        const why = agentEmbeddingClient.lastError?.() || '';
+        vectorStats.textContent = why
+            ? `向量接口不可用，语义召回已退回关键词比对。原因：${why}`
+            : '向量统计不可用（语义召回已退回关键词比对）。';
     });
 }
 

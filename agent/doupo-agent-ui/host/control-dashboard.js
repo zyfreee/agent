@@ -35,9 +35,17 @@ const TASK_LABELS = Object.freeze({
     failed_unapplied: '失败，未生效', save_uncertain: '保存结果待核对',
 });
 
-const THEMES = Object.freeze(['gilt', 'graphite', 'parchment']);
-// 旧主题（black/white/beige）已退役：老存档按明暗就近迁移，避免读到未定义配色。
-const LEGACY_THEMES = new Map([['black', 'gilt'], ['white', 'parchment'], ['beige', 'parchment']]);
+// 三套经典配色 + 四套「新视觉」（一比一移植 ai_ui.html 视觉参考稿）。
+// 旧主题 black/white/beige 与上一版临时名 comic-* 已退役：老存档按明暗就近迁移。
+const THEMES = Object.freeze([
+    'gilt', 'graphite', 'parchment',
+    'qinglian', 'xuantie', 'guling', 'danta',
+]);
+const LEGACY_THEMES = new Map([
+    ['black', 'gilt'], ['white', 'parchment'], ['beige', 'parchment'],
+    ['comic-qinglian', 'qinglian'], ['comic-xuantie', 'xuantie'],
+    ['comic-guling', 'guling'], ['comic-danta', 'danta'],
+]);
 
 export function normalizeTheme(theme) {
     if (LEGACY_THEMES.has(theme)) return LEGACY_THEMES.get(theme);

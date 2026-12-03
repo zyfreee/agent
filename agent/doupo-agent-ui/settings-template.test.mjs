@@ -31,7 +31,7 @@ for (const retired of ['enableFactsLibrary', 'facts.sourceMode', 'facts.maxEntri
 assert.doesNotMatch(entry, /旧版资料查询|旧链路（手动结算）|旧版手动脉冲|data-agent-run"|data-agent-retry"/, '旧版手动结算入口应已删除');
 assert.match(entry, /activeSettingsPage/);
 assert.match(entry, /data-module-list/);
-for (const theme of ['gilt', 'graphite', 'parchment']) {
+for (const theme of ['gilt', 'graphite', 'parchment', 'qinglian', 'xuantie', 'guling', 'danta']) {
     assert.match(entry, new RegExp(`type="radio"[^>]+value="${theme}"[^>]+data-setting="ui\\.theme"`));
 }
 assert.match(entry, /await hostStorage\.saveSettings\(\)/);

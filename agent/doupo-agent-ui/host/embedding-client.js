@@ -24,6 +24,9 @@ export function embeddingsEndpoint(baseUrl) {
 }
 
 export function createEmbeddingClient({ getSettings = () => ({}), fetchImpl = null, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+    /* v1.27：记住最后一次失败原因。跨域被拦（浏览器 preflight 403 / Failed to fetch）时，
+       上层不能只写「向量统计不可用」，要能把「为什么不可用」告诉用户。 */
+    let lastError = '';
     function settings() {
         const raw = getSettings() ?? {};
         return {
@@ -62,8 +65,7 @@ export function createEmbeddingClient({ getSettings = () => ({}), fetchImpl = nu
             if (!response?.ok) throw new Error(`HTTP ${response?.status ?? '未知'}`);
             const payload = await response.json();
             const rows = Array.isArray(payload?.data) ? payload.data : null;
-            if (!rows) throw new Error('响应缺少 data 数组');
-            // 端点可能乱序返回：按 index 归位；没有 index 的按原顺序兜底。
+            if (!rows) throw new Error('响应缺少 data 数组');            // 端点可能乱序返回：按 index 归位；没有 index 的按原顺序兜底。
             const ordered = rows
                 .map((row, position) => ({ embedding: Array.isArray(row?.embedding) ? row.embedding : null, index: Number.isInteger(row?.index) ? row.index : position }))
                 .sort((a, b) => a.index - b.index);
@@ -72,8 +74,14 @@ export function createEmbeddingClient({ getSettings = () => ({}), fetchImpl = nu
             }
             return ordered.map(row => row.embedding);
         } catch (error) {
-            if (error?.name === 'AbortError') throw new Error(`向量请求超时（${deadline}ms）`);
-            throw new Error(`向量请求失败：${error?.message ?? error}`);
+            if (error?.name === 'AbortError') { lastError = `向量请求超时（${deadline}ms）`; throw new Error(lastError); }
+            /* v1.27：浏览器直连被跨域拦时，fetch 只会抛一个没有细节的 TypeError（Failed to fetch），
+               这里翻译成人话，免得用户以为是自己填错了地址。 */
+            const raw = String(error?.message ?? error);
+            lastError = /failed to fetch|networkerror|load failed/i.test(raw)
+                ? `向量接口拒绝了浏览器直连（多半是没开跨域 CORS）：${raw}`
+                : `向量请求失败：${raw}`;
+            throw new Error(lastError);
         } finally {
             clearTimeout(timer);
         }
@@ -100,5 +108,5 @@ export function createEmbeddingClient({ getSettings = () => ({}), fetchImpl = nu
         return { model: s.model, vectors };
     }
 
-    return Object.freeze({ available, model, embed });
+    return Object.freeze({ available, model, embed, lastError: () => lastError });
 }

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { buildControlDashboard, normalizeTheme } from './control-dashboard.js';
 import { createAuditLog } from '../core/audit-log.js';
 
-for (const theme of ['gilt', 'graphite', 'parchment']) assert.equal(normalizeTheme(theme), theme);
-for (const [legacy, mapped] of [['black', 'gilt'], ['white', 'parchment'], ['beige', 'parchment']]) assert.equal(normalizeTheme(legacy), mapped);
+for (const theme of ['gilt', 'graphite', 'parchment', 'qinglian', 'xuantie', 'guling', 'danta']) assert.equal(normalizeTheme(theme), theme);
+for (const [legacy, mapped] of [['black', 'gilt'], ['white', 'parchment'], ['beige', 'parchment'], ['comic-qinglian', 'qinglian'], ['comic-xuantie', 'xuantie'], ['comic-guling', 'guling'], ['comic-danta', 'danta']]) assert.equal(normalizeTheme(legacy), mapped);
 for (const invalid of ['', null, undefined, 'unknown', {}, '__proto__']) assert.equal(normalizeTheme(invalid), 'gilt');
 const scope = { sessionId: 'chat-a', branchId: 'branch-a', taskIds: ['task-a', 'task-b'] };
 const identity = { sessionId: scope.sessionId, branchId: scope.branchId, taskId: 'task-a', stateVersion: 'v1' };

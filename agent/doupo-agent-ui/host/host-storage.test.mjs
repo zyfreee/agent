@@ -55,7 +55,7 @@ assert.equal(storage.settings().value.sandbox.inertia, 'medium');
 assert.equal(storage.updateSettings({ sandbox: { inertia: 'nonsense', maxActiveGoals: 6 } }).value.sandbox.inertia, 'medium');
 assert.equal(storage.settings().value.sandbox.maxActiveGoals, 6);
 assert.equal(DEFAULT_SETTINGS.enableSandboxMode, false);
-for (const theme of ['graphite', 'parchment', 'gilt']) {
+for (const theme of ['graphite', 'parchment', 'gilt', 'qinglian']) {
     const updated = storage.updateSettings({ ui: { theme } }).value;
     assert.equal(updated.ui.theme, theme);
     assert.equal(updated.ui.compact, true);
@@ -63,6 +63,9 @@ for (const theme of ['graphite', 'parchment', 'gilt']) {
     await storage.saveSettings();
     assert.equal(createHostStorage({ getContext: () => context }).settings().value.ui.theme, theme);
 }
+// 上一版临时主题名（comic-*）与退役主题一样按迁移表就近归一，老存档不读空气。
+assert.equal(storage.updateSettings({ ui: { theme: 'comic-xuantie' } }).value.ui.theme, 'xuantie');
+assert.equal(storage.updateSettings({ ui: { theme: 'comic-danta' } }).value.ui.theme, 'danta');
 assert.equal(storage.updateSettings({ ui: { theme: 'invalid' } }).value.ui.theme, 'gilt');
 assert.equal(storage.updateSettings({ llm: { temperature: 0.4 } }).value.llm.model, 'existing-model');
 assert.equal(storage.settings().value.llm.apiKey, 'fixture-key');

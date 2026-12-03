@@ -226,10 +226,16 @@ export function buildSelfPanel({ status, snapshot } = {}) {
     const titles = [...(snapshot?.titles ?? [])];
     // 条目带 ref（kind self + 所属清单 + 条目 id）：悬浮球信息窗里点开详情小卡，与其他栏同款。
     // 称号是纯字符串没有 id，用称号文本本身当引用键（账本里称号不重复）。
+    /* v1.26：条目正文不能空着——正文（note）没记时，退到「品阶 · 来历」这类已有字段，
+       免得功法/斗技卡只剩名字一行，看着像没数据。 */
+    const entryDetail = (...parts) => {
+        const text = parts.map(part => String(part ?? '').trim()).filter(Boolean).join(' · ');
+        return text;
+    };
     const martialItem = list => item => entry(
         `${item.name}${item.grade ? `（${item.grade}）` : ''}`,
         item.type,
-        item.note,
+        String(item.note ?? '').trim() || entryDetail(item.source, item.realm) || '（未记来历）',
         ref('self', item?.id, { list }),
     );
     const techniques = [...(snapshot?.techniques ?? [])];

@@ -173,6 +173,29 @@ export function toRegExp(findRegex) {
 export const VEIL_SCRIPT_NAME = FLOOR_VEIL.scriptName;
 export const VEIL_SCRIPT_ID = FLOOR_VEIL.id;
 
+/** 0层大前端卡（第二张卡）的身份标记：卡内嵌的酒馆助手脚本名带这个前缀即认。
+ *  与斗破卡共用同一套显示/提示词正则逻辑，只是身份标记与装的条数不同——
+ *  两张卡各认各的标记，绝不给对方写正则。 */
+const UI_FLOOR_CARD_MARKER = '[0层]大前端看护';
+
+/** 这张卡是不是「0层大前端」那张（斗破苍穹美化版）：看内嵌脚本名，名称含 0层大前端 即认。 */
+export function isUiFloorCard(character) {
+    if (!character || typeof character !== 'object') return false;
+    const scripts = character?.data?.extensions?.tavern_helper?.scripts ?? character?.extensions?.tavern_helper?.scripts;
+    if (!Array.isArray(scripts)) return false;
+    return scripts.some(item => String(item?.name ?? '').includes(UI_FLOOR_CARD_MARKER));
+}
+
+/** 两张斗破系卡都算「自己人」：老卡＝斗破卡，新卡＝0层大前端。别的卡一律不动。 */
+export function isAgentCard(character) {
+    return isDoupoCard(character) || isUiFloorCard(character);
+}
+
+/** 0层大前端卡只装这三条：楼层帷幕、远楼层不进提示词、变量申报收纳。
+ *  ROUND_GUARD / ROUND_CARD / RECALL_TAIL 是老卡 MVU 回合卡与召回导语的格式，
+ *  新卡正文没有这些格式，装了也是空跑——不装，免得用户在正则面板里看到一堆不生效的条目。 */
+const UI_FLOOR_REGEX_SCRIPTS = Object.freeze([UPDATE_TAIL, FLOOR_VEIL, FLOOR_PROMPT_HIDE]);
+
 /**
  * 按注册顺序把显示层脚本套在一段楼层原文上，返回渲染用的 HTML。
  * 门控镜像酒馆引擎 getRegexedString：只套仅显示层脚本、楼位要命中、深度在 min/max 之间；
@@ -195,10 +218,10 @@ export function transformUserFloor(text, { depth = 0, placement = 1 } = {}) {
  * 纯函数不改入参：writeExtensionField 是整表替换，返回的新数组（卡片原有条目原样保序在前）
  * 由调用方写回。existing 不是数组（卡还没带局部正则）时从空表起步。
  */
-export function ensureScopedDisplayRegexScripts(existing) {
+export function ensureScopedDisplayRegexScripts(existing, { scripts = DISPLAY_REGEX_SCRIPTS } = {}) {
     const list = Array.isArray(existing) ? existing.slice() : [];
     const added = [];
-    for (const definition of DISPLAY_REGEX_SCRIPTS) {
+    for (const definition of scripts) {
         const exists = list.some(script => script && script.scriptName === definition.scriptName);
         if (!exists) {
             list.push({ ...definition, trimStrings: [], placement: [...definition.placement] });
@@ -206,6 +229,11 @@ export function ensureScopedDisplayRegexScripts(existing) {
         }
     }
     return { status: 'ready', scripts: list, added };
+}
+
+/** 按卡挑该装哪几条：0层大前端卡只装楼层窗口那三条，其余卡装完整一套。 */
+export function scopedScriptsFor(character) {
+    return isUiFloorCard(character) ? UI_FLOOR_REGEX_SCRIPTS : DISPLAY_REGEX_SCRIPTS;
 }
 
 /**

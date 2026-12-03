@@ -1,5 +1,7 @@
 /* Scoped palettes and design tokens: never change SillyTavern's own theme variables.
-   主题：gilt 斗破苍穹（默认暗金）/ graphite 玄铁 / parchment 米纸。
+   主题：gilt 斗破苍穹（默认暗金）/ graphite 玄铁 / parchment 米纸；
+   qinglian/xuantie/guling/danta 新视觉四主题：id、配色、组件样式全部从 Y:/ai_ui.html
+   视觉参考稿一比一移植（文件尾部 dpx 作用域层），经典三主题原样保留。
    设计 token 一览：
    - 字号七档：--dai-fs-xs 0.72 / sm 0.78 / md 0.85 / base 0.95 / title 1.05 / lg 1.3 / xl 1.45 (rem)
    - 圆角四档：--dai-radius-field < row < card < dialog，胶囊/圆形仍用 999px/50%
@@ -150,6 +152,178 @@
     --dai-radius-card: 0.55rem;
     --dai-radius-row: 0.45rem;
     --dai-radius-field: 0.35rem;
+    color-scheme: light;
+}
+/* ---- 新视觉四主题（qinglian/xuantie/guling/danta）：主题 id 与配色一比一取自
+   Y:/ai_ui.html 视觉参考稿；这四块 dai 令牌是载体适配——把参考稿调色板喂给旧规则，
+   让未改写的组件也吃到参考稿配色；参考稿原版组件样式在文件尾部的 dpx 作用域层。
+   旧版临时主题名 comic-* 由 control-dashboard 的迁移表映射到这四个 id。 ---- */
+/* 主题四：青莲墨韵（宣纸底 + 墨青石 + 青莲地心火雅翠 + 朱砂印，亮） */
+.dai-settings-panel[data-theme="qinglian"], .dai-root[data-theme="qinglian"], .dai-orb[data-theme="qinglian"] {
+    --dai-bg: #F2EFE7;
+    --dai-sidebar: #ECE8DD;
+    --dai-surface: #FAF8F3;
+    --dai-field: #FFFFFF;
+    --dai-text: #1B2326;
+    --dai-muted: #49565B;
+    --dai-border: rgba(27, 35, 38, 0.18);
+    --dai-accent: #1A7F76;
+    --dai-accent-hi: #146860;
+    --dai-accent-deep: #5E9188;
+    --dai-accent-soft: rgba(26, 127, 118, 0.11);
+    --dai-glow: rgba(255, 255, 255, 0.65);
+    --dai-line: rgba(26, 127, 118, 0.3);
+    --dai-orb-halo: rgba(26, 127, 118, 0.22);
+    --dai-title-gradient: none;
+    --dai-title-color: #1B2326;
+    --dai-btn-gradient: linear-gradient(180deg, #1A7F76, #156B63);
+    --dai-btn-border: rgba(20, 104, 96, 0.65);
+    --dai-btn-text: #FAF8F3;
+    --dai-btn-glow: 0 0 0 0 transparent;
+    --dai-btn-glow-hover: 0 2px 0 0 rgba(27, 35, 38, 0.18);
+    --dai-texture: radial-gradient(rgba(27, 35, 38, 0.06) 1.1px, transparent 1.3px);
+    --dai-check: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='1.5%202.5%2017%2015.5'%3E%3Cpath%20d='M4%2010.6L8.6%2015.2L16%205'%20fill='none'%20stroke='%231A7F76'%20stroke-width='3.6'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E");
+    --dai-tint: rgba(26, 127, 118, 0.1);
+    --dai-good: #2E7D46;
+    --dai-good-bg: #E1EDDD;
+    --dai-warn: #96660F;
+    --dai-warn-bg: #F2E8CE;
+    --dai-error: #B4402E;
+    --dai-error-bg: #F4DCD3;
+    --dai-on-accent: #FAF8F3;
+    --dai-error-border: #C98A7D;
+    --dai-field-hover: rgba(27, 35, 38, 0.05);
+    --dai-font-display: "Noto Serif SC", "Source Han Serif SC", "思源宋体", "STZhongsong", "SimSun", serif;
+    --dai-radius-dialog: 0;
+    --dai-radius-card: 0;
+    --dai-radius-row: 0;
+    --dai-radius-field: 0;
+    color-scheme: light;
+}
+/* 主题五：玄铁夜行（雾面深灰蓝 + 静谧青焰 + 绯红点缀，暗） */
+.dai-settings-panel[data-theme="xuantie"], .dai-root[data-theme="xuantie"], .dai-orb[data-theme="xuantie"] {
+    --dai-bg: #14181F;
+    --dai-sidebar: #171C24;
+    --dai-surface: #1B202A;
+    --dai-field: #10151D;
+    --dai-text: #E9EDF2;
+    --dai-muted: #A4B0C2;
+    --dai-border: rgba(233, 237, 242, 0.14);
+    --dai-accent: #3EB8A9;
+    --dai-accent-hi: #52C9BA;
+    --dai-accent-deep: #1F5F55;
+    --dai-accent-soft: rgba(62, 184, 169, 0.14);
+    --dai-glow: rgba(82, 201, 186, 0.14);
+    --dai-line: rgba(62, 184, 169, 0.32);
+    --dai-orb-halo: rgba(62, 184, 169, 0.26);
+    --dai-title-gradient: none;
+    --dai-title-color: #E9EDF2;
+    --dai-btn-gradient: linear-gradient(180deg, #3EB8A9, #2FA294);
+    --dai-btn-border: rgba(46, 155, 142, 0.7);
+    --dai-btn-text: #0F211D;
+    --dai-btn-glow: 0 0 0 0 transparent;
+    --dai-btn-glow-hover: 0 2px 0 0 rgba(5, 8, 14, 0.55);
+    --dai-texture: radial-gradient(rgba(233, 237, 242, 0.05) 1.1px, transparent 1.3px);
+    --dai-check: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='1.5%202.5%2017%2015.5'%3E%3Cpath%20d='M4%2010.6L8.6%2015.2L16%205'%20fill='none'%20stroke='%233EB8A9'%20stroke-width='3.6'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E");
+    --dai-tint: rgba(62, 184, 169, 0.12);
+    --dai-good: #43B06D;
+    --dai-good-bg: #11221A;
+    --dai-warn: #D9A13C;
+    --dai-warn-bg: #29200D;
+    --dai-error: #E06456;
+    --dai-error-bg: #2C1512;
+    --dai-on-accent: #0F211D;
+    --dai-error-border: #7A3D35;
+    --dai-field-hover: rgba(233, 237, 242, 0.045);
+    --dai-font-display: "Noto Serif SC", "Source Han Serif SC", "思源宋体", "STZhongsong", "SimSun", serif;
+    --dai-radius-dialog: 0;
+    --dai-radius-card: 0;
+    --dai-radius-row: 0;
+    --dai-radius-field: 0;
+    color-scheme: dark;
+}
+/* 主题六：骨灵寒霜（冷瓷霜白 + 冰川石板 + 骨灵冷火霜蓝 + 灵紫，亮） */
+.dai-settings-panel[data-theme="guling"], .dai-root[data-theme="guling"], .dai-orb[data-theme="guling"] {
+    --dai-bg: #ECF2F6;
+    --dai-sidebar: #E4EDF4;
+    --dai-surface: #F6FAFC;
+    --dai-field: #FFFFFF;
+    --dai-text: #172330;
+    --dai-muted: #485E73;
+    --dai-border: rgba(23, 35, 48, 0.17);
+    --dai-accent: #25789A;
+    --dai-accent-hi: #1D6380;
+    --dai-accent-deep: #6E93A8;
+    --dai-accent-soft: rgba(37, 120, 154, 0.11);
+    --dai-glow: rgba(255, 255, 255, 0.65);
+    --dai-line: rgba(37, 120, 154, 0.28);
+    --dai-orb-halo: rgba(37, 120, 154, 0.22);
+    --dai-title-gradient: none;
+    --dai-title-color: #172330;
+    --dai-btn-gradient: linear-gradient(180deg, #25789A, #1D6380);
+    --dai-btn-border: rgba(29, 99, 128, 0.65);
+    --dai-btn-text: #F6FAFC;
+    --dai-btn-glow: 0 0 0 0 transparent;
+    --dai-btn-glow-hover: 0 2px 0 0 rgba(23, 35, 48, 0.18);
+    --dai-texture: radial-gradient(rgba(37, 120, 154, 0.07) 1.1px, transparent 1.3px);
+    --dai-check: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='1.5%202.5%2017%2015.5'%3E%3Cpath%20d='M4%2010.6L8.6%2015.2L16%205'%20fill='none'%20stroke='%2325789A'%20stroke-width='3.6'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E");
+    --dai-tint: rgba(37, 120, 154, 0.1);
+    --dai-good: #2E7D5B;
+    --dai-good-bg: #DDEBE4;
+    --dai-warn: #8A6410;
+    --dai-warn-bg: #EEE5CB;
+    --dai-error: #A63A32;
+    --dai-error-bg: #F1DBD8;
+    --dai-on-accent: #F6FAFC;
+    --dai-error-border: #C48B85;
+    --dai-field-hover: rgba(23, 35, 48, 0.05);
+    --dai-font-display: "Noto Serif SC", "Source Han Serif SC", "思源宋体", "STZhongsong", "SimSun", serif;
+    --dai-radius-dialog: 0;
+    --dai-radius-card: 0;
+    --dai-radius-row: 0;
+    --dai-radius-field: 0;
+    color-scheme: light;
+}
+/* 主题七：丹塔朱砂（檀木古卷 + 陨落心炎丹朱 + 药鼎青玉，亮） */
+.dai-settings-panel[data-theme="danta"], .dai-root[data-theme="danta"], .dai-orb[data-theme="danta"] {
+    --dai-bg: #F2EAE0;
+    --dai-sidebar: #EBE0D0;
+    --dai-surface: #FAF4EC;
+    --dai-field: #FFFDF9;
+    --dai-text: #2A1E1A;
+    --dai-muted: #5E4A41;
+    --dai-border: rgba(42, 30, 26, 0.17);
+    --dai-accent: #B5412C;
+    --dai-accent-hi: #993422;
+    --dai-accent-deep: #8F5A49;
+    --dai-accent-soft: rgba(181, 65, 44, 0.11);
+    --dai-glow: rgba(255, 255, 255, 0.65);
+    --dai-line: rgba(181, 65, 44, 0.3);
+    --dai-orb-halo: rgba(181, 65, 44, 0.22);
+    --dai-title-gradient: none;
+    --dai-title-color: #2A1E1A;
+    --dai-btn-gradient: linear-gradient(180deg, #B5412C, #993422);
+    --dai-btn-border: rgba(153, 52, 34, 0.65);
+    --dai-btn-text: #FAF4EC;
+    --dai-btn-glow: 0 0 0 0 transparent;
+    --dai-btn-glow-hover: 0 2px 0 0 rgba(42, 30, 26, 0.18);
+    --dai-texture: radial-gradient(rgba(181, 65, 44, 0.06) 1.1px, transparent 1.3px);
+    --dai-check: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='1.5%202.5%2017%2015.5'%3E%3Cpath%20d='M4%2010.6L8.6%2015.2L16%205'%20fill='none'%20stroke='%23B5412C'%20stroke-width='3.6'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E");
+    --dai-tint: rgba(181, 65, 44, 0.09);
+    --dai-good: #3F7350;
+    --dai-good-bg: #E0EAD9;
+    --dai-warn: #96660F;
+    --dai-warn-bg: #F3E7C9;
+    --dai-error: #A03B2E;
+    --dai-error-bg: #F2DCD0;
+    --dai-on-accent: #FAF4EC;
+    --dai-error-border: #CF9184;
+    --dai-field-hover: rgba(42, 30, 26, 0.05);
+    --dai-font-display: "Noto Serif SC", "Source Han Serif SC", "思源宋体", "STZhongsong", "SimSun", serif;
+    --dai-radius-dialog: 0;
+    --dai-radius-card: 0;
+    --dai-radius-row: 0;
+    --dai-radius-field: 0;
     color-scheme: light;
 }
 /* 展示字体：标题与卡头走衬线 */
@@ -433,6 +607,11 @@ svg.dai-svg { width: 1em; height: 1em; flex: none; display: inline-block; vertic
 .dai-theme-swatch[data-swatch="gilt"] { background: radial-gradient(circle at 32% 28%, #f6dd9a, #a87b18); }
 .dai-theme-swatch[data-swatch="graphite"] { background: radial-gradient(circle at 32% 28%, #b7f0dd, #1d5f4d); }
 .dai-theme-swatch[data-swatch="parchment"] { background: radial-gradient(circle at 32% 28%, #fbf6ea, #c9b888); }
+/* 新视觉四主题色板：参考稿主题圆点的 135° 双色渐变 */
+.dai-theme-swatch[data-swatch="qinglian"] { background: linear-gradient(135deg, #F2EFE7 45%, #1A7F76 55%); }
+.dai-theme-swatch[data-swatch="xuantie"] { background: linear-gradient(135deg, #1B202A 45%, #3EB8A9 55%); }
+.dai-theme-swatch[data-swatch="guling"] { background: linear-gradient(135deg, #ECF2F6 45%, #25789A 55%); }
+.dai-theme-swatch[data-swatch="danta"] { background: linear-gradient(135deg, #F2EAE0 45%, #B5412C 55%); border-radius: 0; }
 .dai-compact .dai-module-row, .dai-compact .dai-settings-card { padding: 0.65rem 0.8rem; }
 .dai-compact .dai-setting-row { min-height: 2.75rem; padding: 0.4rem 0; }
 @media (max-width: 720px) {
@@ -833,8 +1012,6 @@ svg.dai-svg { width: 1em; height: 1em; flex: none; display: inline-block; vertic
 .dai-orb-init-actions { align-items: center; margin-top: 0.65rem; }
 .dai-orb-init-actions .dai-turn-result { flex: 1 1 auto; min-width: 0; font-size: var(--dai-fs-sm); }
 /* 总控窗调用状态记号：在途转圈（尺寸对齐行内文字）、✓/✗/无。 */
-.dai-orb-spin { display: inline-block; width: 0.7rem; height: 0.7rem; margin-right: 0.35rem; border: 2px solid var(--dai-accent); border-top-color: transparent; border-radius: 50%; vertical-align: -0.02rem; animation: dai-orb-spin 0.8s linear infinite; }
-@keyframes dai-orb-spin { to { transform: rotate(360deg); } }
 .dai-orb-mark { display: inline-block; min-width: 0.7rem; margin-right: 0.35rem; font-weight: 700; line-height: 1; }
 .dai-orb-mark.is-ok { color: var(--dai-ok, #2f6b46); }
 .dai-orb-mark.is-failed { color: var(--dai-warn, #a33c2f); }
@@ -849,7 +1026,6 @@ svg.dai-svg { width: 1em; height: 1em; flex: none; display: inline-block; vertic
 .dai-orb-row-marks { display: inline-flex; align-items: center; justify-content: flex-start; gap: 0.55rem; margin-left: 0.6rem; flex-shrink: 0; min-width: 9rem; }
 .dai-orb-channel-mark { display: inline-flex; align-items: center; gap: 0.15rem; cursor: help; }
 .dai-orb-channel-mark small { color: var(--dai-muted); font-size: 0.72rem; line-height: 1; }
-.dai-orb-channel-mark .dai-orb-spin { margin-right: 0; }
 .dai-orb-channel-mark .dai-orb-mark { margin-right: 0; }
 /* 总控渠道芯片上的重roll 圆圈箭头：箭头长在谁身上，重跑的就是谁那一路（生成前的选条/召回/挑选不给）。
  * 忙碌态由标记的 running 态数据驱动（在途禁用＋箭头自转），hover 转半圈是「可重跑」的示意。 */
@@ -857,7 +1033,8 @@ svg.dai-svg { width: 1em; height: 1em; flex: none; display: inline-block; vertic
 .dai-orb-mark-reroll .dai-svg { width: 0.78rem; height: 0.78rem; }
 .dai-orb-mark-reroll:hover:not(:disabled) { color: var(--dai-text); border-color: var(--dai-accent); background: var(--dai-tint); transform: rotate(45deg); }
 .dai-orb-mark-reroll:disabled { opacity: 0.5; cursor: progress; }
-.dai-orb-mark-reroll.is-busy .dai-svg { animation: dai-orb-spin 0.8s linear infinite; }
+.dai-orb-mark-reroll.is-busy .dai-svg { opacity: 0.55; }
+.dai-orb-mark.is-running { color: var(--dai-accent); font-weight: 400; }
 /* 进阶版的轻量视觉区分：总控窗标题旁一枚「进阶」徽章；信息窗描边换强调色并加外光环，
  * 球体光晕略强——主题配色不动，完整版/简略版无这些样式。 */
 .dai-orb-mode-badge { display: inline-grid; place-items: center; padding: 0.02rem 0.34rem; border: 1px solid var(--dai-accent-deep); border-radius: 999px; background: var(--dai-accent-soft); color: var(--dai-accent-deep); font-size: var(--dai-fs-xs); font-weight: 700; letter-spacing: 0.14em; line-height: 1.4; }
@@ -866,7 +1043,6 @@ svg.dai-svg { width: 1em; height: 1em; flex: none; display: inline-block; vertic
 @media (prefers-reduced-motion: reduce) {
     .dai-orb-capsule, .dai-orb-ball, .dai-orb-icon, .dai-orb-mark-reroll { transition: none !important; }
     .dai-orb-ball svg { animation: none !important; }
-    .dai-orb-spin { animation: none !important; border-top-color: var(--dai-accent); }
     .dai-orb-mark-reroll.is-busy .dai-svg { animation: none !important; }
 }
 
@@ -1359,3 +1535,622 @@ button.dai-body-slot__name:hover { text-decoration: underline; }
 .dai-npc-log-summary { border-left: 2px solid var(--dai-accent); background: linear-gradient(90deg, var(--dai-accent-soft), transparent 90%); }
 .dai-orb-toast.is-bad .dai-orb-toast-icon, .dai-orb-toast.is-bad .dai-orb-toast-name { color: var(--dai-error); }
 @keyframes dai-toast-in { from { opacity: 0; transform: translateX(0.6rem); } to { opacity: 1; transform: none; } }
+/* ==========================================================================
+   新视觉层 · Y:/ai_ui.html 一比一移植（qinglian / xuantie / guling / danta）
+   本层每条规则的属性值逐字拷贝自参考稿的 <style> 段；仅在部署上做以下载体适配
+   （不属于美化改动）：
+   ① 作用域前缀 :is(.dai-settings-panel, .dai-root, .dai-orb).dpx——参考稿作用于整页，
+     扩展只能管自己的三个容器；dpx 类由 applyAppearance 在新主题激活时挂上，
+     保证经典三主题与酒馆页面零沾染。
+   ② 主题变量挂载点：参考稿把 data-theme 写在 html 标签上，这里落在扩展容器上，选择器同形。
+   ③ @keyframes 更名 dpx-*：防止与宿主页面同名关键帧互串。
+   ④ 悬浮球保持竖直长条形态（2026-11-29 用户拍板“只换皮”）；参考稿横向胶囊的表面值
+     逐字采用，横向展开宽度不适用，展开态边框换主强调色与参考稿一致。
+   ⑤ 设置弹层沿用侧栏+主区的布局尺寸；表面语言（墨框/硬投影/网点/衬线题字）逐字取参考稿。
+   ⑥ 参考稿没有文本输入框样式：按其表面语言补齐（bg-elevated + border-soft + 焦点主色）。
+   ⑦ 参考稿的 Google Fonts 表不写进 CSS（会卡解析）：由 index.js 渲染后注入同一地址
+     （与 0层大前端同一做法），离线回退字体栈。
+   ========================================================================== */
+
+/* ---- 参考稿四套主题变量逐字拷贝（源 ai_ui.html 39-172 行；载体适配②：变量挂载点
+   从 html 换到扩展容器，选择器同形、值一字未改） ---- */
+:is(.dai-settings-panel, .dai-root, .dai-orb)[data-theme="qinglian"] {
+    --bg-canvas: #F2EFE7;
+    --bg-surface: #FAF8F3;
+    --bg-elevated: #FFFFFF;
+    --bg-subtle: #E8E3D6;
+    --bg-rail: #ECE8DD;
+    --bg-glass: rgba(250, 248, 243, 0.88);
+
+    --ink-primary: #1B2326;
+    --ink-secondary: #49565B;
+    --ink-muted: #788488;
+    --ink-inverse: #FAF8F3;
+
+    --accent-primary: #1A7F76;       /* 青莲地心火 · 雅翠 */
+    --accent-primary-hover: #146860;
+    --accent-primary-soft: rgba(26, 127, 118, 0.11);
+    --accent-secondary: #C74A32;     /* 热血朱砂 */
+    --accent-secondary-soft: rgba(199, 74, 50, 0.10);
+    --accent-amber: #B07E35;         /* 克制古铜金 */
+    --accent-amber-soft: rgba(176, 126, 53, 0.12);
+
+    --border-ink: #243035;
+    --border-soft: rgba(27, 35, 38, 0.13);
+    --border-faint: rgba(27, 35, 38, 0.07);
+
+    --shadow-comic: 4px 4px 0px rgba(27, 35, 38, 0.12);
+    --shadow-comic-accent: 4px 4px 0px rgba(26, 127, 118, 0.24);
+    --shadow-float: 0 12px 32px rgba(27, 35, 38, 0.16), 0 2px 6px rgba(27, 35, 38, 0.08);
+    --halftone-dot: rgba(27, 35, 38, 0.06);
+    --flame-aura: radial-gradient(circle at 85% 10%, rgba(26, 127, 118, 0.10), transparent 48%),
+                  radial-gradient(circle at 12% 88%, rgba(199, 74, 50, 0.06), transparent 44%);
+}
+:is(.dai-settings-panel, .dai-root, .dai-orb)[data-theme="xuantie"] {
+    --bg-canvas: #14181F;
+    --bg-surface: #1B202A;
+    --bg-elevated: #232A36;
+    --bg-subtle: #2A3241;
+    --bg-rail: #171C24;
+    --bg-glass: rgba(27, 32, 42, 0.90);
+
+    --ink-primary: #E9EDF2;
+    --ink-secondary: #A4B0C2;
+    --ink-muted: #707E94;
+    --ink-inverse: #14181F;
+
+    --accent-primary: #3EB8A9;
+    --accent-primary-hover: #52C9BA;
+    --accent-primary-soft: rgba(62, 184, 169, 0.14);
+    --accent-secondary: #DF6B54;
+    --accent-secondary-soft: rgba(223, 107, 84, 0.14);
+    --accent-amber: #C99D5C;
+    --accent-amber-soft: rgba(201, 157, 92, 0.14);
+
+    --border-ink: #47556D;
+    --border-soft: rgba(233, 237, 242, 0.11);
+    --border-faint: rgba(233, 237, 242, 0.06);
+
+    --shadow-comic: 4px 4px 0px rgba(7, 9, 14, 0.50);
+    --shadow-comic-accent: 4px 4px 0px rgba(62, 184, 169, 0.25);
+    --shadow-float: 0 14px 36px rgba(5, 8, 14, 0.55), 0 0 0 1px rgba(233, 237, 242, 0.08);
+    --halftone-dot: rgba(233, 237, 242, 0.045);
+    --flame-aura: radial-gradient(circle at 86% 12%, rgba(62, 184, 169, 0.12), transparent 46%),
+                  radial-gradient(circle at 14% 85%, rgba(223, 107, 84, 0.08), transparent 44%);
+}
+:is(.dai-settings-panel, .dai-root, .dai-orb)[data-theme="guling"] {
+    --bg-canvas: #ECF2F6;
+    --bg-surface: #F6FAFC;
+    --bg-elevated: #FFFFFF;
+    --bg-subtle: #DFEAf2;
+    --bg-rail: #E4EDF4;
+    --bg-glass: rgba(246, 250, 252, 0.90);
+
+    --ink-primary: #172330;
+    --ink-secondary: #485E73;
+    --ink-muted: #768CA1;
+    --ink-inverse: #F6FAFC;
+
+    --accent-primary: #25789A;
+    --accent-primary-hover: #1D6380;
+    --accent-primary-soft: rgba(37, 120, 154, 0.11);
+    --accent-secondary: #6859A8;
+    --accent-secondary-soft: rgba(104, 89, 168, 0.10);
+    --accent-amber: #4C8782;
+    --accent-amber-soft: rgba(76, 135, 130, 0.12);
+
+    --border-ink: #22384C;
+    --border-soft: rgba(23, 35, 48, 0.13);
+    --border-faint: rgba(23, 35, 48, 0.065);
+
+    --shadow-comic: 4px 4px 0px rgba(23, 35, 48, 0.10);
+    --shadow-comic-accent: 4px 4px 0px rgba(37, 120, 154, 0.22);
+    --shadow-float: 0 12px 32px rgba(23, 35, 48, 0.15);
+    --halftone-dot: rgba(37, 120, 154, 0.065);
+    --flame-aura: radial-gradient(circle at 84% 12%, rgba(37, 120, 154, 0.11), transparent 46%),
+                  radial-gradient(circle at 12% 86%, rgba(104, 89, 168, 0.07), transparent 44%);
+}
+:is(.dai-settings-panel, .dai-root, .dai-orb)[data-theme="danta"] {
+    --bg-canvas: #F2EAE0;
+    --bg-surface: #FAF4EC;
+    --bg-elevated: #FFFDF9;
+    --bg-subtle: #E6D9C7;
+    --bg-rail: #EBE0D0;
+    --bg-glass: rgba(250, 244, 236, 0.90);
+
+    --ink-primary: #2A1E1A;
+    --ink-secondary: #5E4A41;
+    --ink-muted: #8B756A;
+    --ink-inverse: #FAF4EC;
+
+    --accent-primary: #B5412C;
+    --accent-primary-hover: #993422;
+    --accent-primary-soft: rgba(181, 65, 44, 0.11);
+    --accent-secondary: #2B7063;
+    --accent-secondary-soft: rgba(43, 112, 99, 0.11);
+    --accent-amber: #A67329;
+    --accent-amber-soft: rgba(166, 115, 41, 0.13);
+
+    --border-ink: #3E2A22;
+    --border-soft: rgba(42, 30, 26, 0.14);
+    --border-faint: rgba(42, 30, 26, 0.07);
+
+    --shadow-comic: 4px 4px 0px rgba(42, 30, 26, 0.12);
+    --shadow-comic-accent: 4px 4px 0px rgba(181, 65, 44, 0.22);
+    --shadow-float: 0 12px 32px rgba(42, 30, 26, 0.16);
+    --halftone-dot: rgba(181, 65, 44, 0.055);
+    --flame-aura: radial-gradient(circle at 86% 12%, rgba(181, 65, 44, 0.10), transparent 46%),
+                  radial-gradient(circle at 12% 86%, rgba(43, 112, 99, 0.07), transparent 44%);
+}
+
+/* ---- 参考稿 :root 排版令牌逐字拷贝（源 ai_ui.html 15-36 行） ---- */
+.dpx {
+    --font-sans: "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --font-serif: "Noto Serif SC", "Songti SC", "STSong", serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+    --ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
+    --cut-xs: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+    --cut-sm: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+    --cut-md: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+    --cut-tr-bl: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+}
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx { font-family: var(--font-sans); }
+
+/* ---- 自定义滚动条（源 238-252 行逐字，加作用域） ---- */
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx ::-webkit-scrollbar { width: 6px; height: 6px; }
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx ::-webkit-scrollbar-track { background: transparent; }
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx ::-webkit-scrollbar-thumb { background: var(--border-soft); border-radius: 999px; }
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx ::-webkit-scrollbar-thumb:hover { background: var(--ink-muted); }
+
+/* ==========================================================================
+   设置弹层（agent 页面）＝ 参考稿 modal-backdrop / modal-dialog（源 1779-1920 行）
+   ========================================================================== */
+.dai-settings-panel.dpx .dai-settings-backdrop { background: rgba(15, 20, 26, 0.56); backdrop-filter: blur(6px); }
+.dai-settings-panel.dpx .dai-settings-dialog {
+    border: 2px solid var(--border-ink);
+    border-radius: 0;
+    background-color: var(--bg-surface);
+    background-image: var(--flame-aura);
+    box-shadow: 8px 8px 0px rgba(15, 20, 26, 0.28);
+}
+/* 参考稿弹窗没有织锦内框与四角符箓：退场 */
+.dai-settings-panel.dpx .dai-frame-corner { display: none; }
+/* 页眉 = modal-header：抬升面 + 1.5px 墨线 + 8px 网点（源 1817-1834 行逐字） */
+.dai-settings-panel.dpx .dai-settings-header {
+    background: var(--bg-elevated);
+    border-bottom: 1.5px solid var(--border-ink);
+    position: relative;
+}
+.dai-settings-panel.dpx .dai-settings-header::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image: radial-gradient(var(--halftone-dot) 1.3px, transparent 1.3px);
+    background-size: 8px 8px;
+    pointer-events: none;
+}
+.dai-settings-panel.dpx .dai-settings-header > * { position: relative; }
+.dai-settings-panel.dpx .dai-settings-header h2 { font-family: var(--font-serif); font-size: 17px; font-weight: 900; letter-spacing: 0.06em; color: var(--ink-primary); }
+.dai-settings-panel.dpx .dai-settings-header p { color: var(--ink-muted); }
+/* 页眉关闭钮 = modal-close（源 1860-1876 行逐字） */
+.dai-settings-panel.dpx .dai-icon-button {
+    width: 30px; height: 30px; min-width: 30px; padding: 0;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-soft);
+    clip-path: var(--cut-xs);
+    border-radius: 0;
+    font-weight: 700;
+    color: var(--ink-primary);
+}
+.dai-settings-panel.dpx .dai-icon-button:hover { background: var(--accent-secondary); color: #fff; border-color: var(--accent-secondary); }
+
+/* ---- 侧栏 = side-drawer / drawer-header（源 594-661 行逐字） ---- */
+.dai-settings-panel.dpx .dai-settings-sidebar { background: var(--bg-surface); border-right: 1px solid var(--border-soft); }
+.dai-settings-panel.dpx .dai-settings-brand {
+    background: linear-gradient(135deg, var(--bg-elevated) 0%, var(--bg-surface) 100%);
+    border-bottom: 1px solid var(--border-soft);
+    position: relative;
+}
+.dai-settings-panel.dpx .dai-settings-brand::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image: radial-gradient(var(--halftone-dot) 1px, transparent 1px);
+    background-size: 8px 8px;
+    opacity: 0.8;
+    pointer-events: none;
+}
+.dai-settings-panel.dpx .dai-settings-brand > * { position: relative; }
+.dai-settings-panel.dpx .dai-settings-brand strong { font-family: var(--font-serif); font-weight: 900; letter-spacing: 0.08em; color: var(--ink-primary); }
+.dai-settings-panel.dpx .dai-settings-brand small { color: var(--ink-muted); font-family: var(--font-mono); }
+/* 品牌徽章 = brand-emblem：墨底切角 + 主强调火纹（源 315-331 行） */
+.dai-settings-panel.dpx .dai-settings-mark {
+    background: var(--ink-primary);
+    color: var(--ink-inverse);
+    clip-path: var(--cut-xs);
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+}
+.dai-settings-panel.dpx .dai-settings-mark svg { color: var(--accent-primary); }
+/* 导航 = rail-btn 语言：激活墨底反色 + 主强调左条（源 536-585 行逐字） */
+.dai-settings-panel.dpx .dai-nav-item {
+    position: relative;
+    color: var(--ink-secondary);
+    clip-path: var(--cut-xs);
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    transition: all 0.22s var(--ease-out-expo);
+}
+.dai-settings-panel.dpx .dai-nav-item:hover { background: var(--bg-elevated); color: var(--ink-primary); }
+.dai-settings-panel.dpx .dai-nav-item.is-active { background: var(--ink-primary); color: var(--ink-inverse); }
+.dai-settings-panel.dpx .dai-nav-item.is-active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 10px;
+    bottom: 10px;
+    width: 3px;
+    background: var(--accent-primary);
+}
+.dai-settings-panel.dpx .dai-nav-item.is-active b { color: var(--ink-inverse); }
+.dai-settings-panel.dpx .dai-nav-item.is-active small { color: var(--ink-inverse); opacity: 0.72; }
+.dai-settings-panel.dpx .dai-nav-item.is-active .dai-nav-icon { color: var(--accent-primary); }
+.dai-settings-panel.dpx .dai-nav-label { color: var(--ink-muted); letter-spacing: 0.06em; }
+.dai-settings-panel.dpx .dai-sidebar-foot { color: var(--ink-muted); border-top: 1px dashed var(--border-soft); }
+.dai-settings-panel.dpx .dai-status-dot { background: var(--accent-primary); }
+
+/* ==========================================================================
+   卡片 / 题标 / 按钮 / 表单 ＝ panel-card / card-kicker / btn-* / switch-btn
+   （源 690-722、1897-1920、1744-1774 行逐字）
+   ========================================================================== */
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx :is(.dai-settings-card, .dai-card, .dai-model-picker) {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-soft);
+    border-radius: 0;
+    box-shadow: none;
+    background-image: none;
+    position: relative;
+    transition: border-color 0.2s ease;
+}
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx :is(.dai-settings-card, .dai-card, .dai-model-picker)::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 10px;
+    height: 10px;
+    background: linear-gradient(225deg, var(--bg-surface) 48%, var(--border-ink) 50%, transparent 54%);
+    pointer-events: none;
+}
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx :is(.dai-settings-card, .dai-card, .dai-model-picker):hover { border-color: var(--border-ink); }
+/* card-kicker：题标实字 + 斜杠强调条（drawer-title-bar 语言，源 638-643 行） */
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx .dai-card-heading > b { color: var(--ink-primary); font-weight: 800; }
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx .dai-card-heading > b::before {
+    width: 4px;
+    height: 0.85rem;
+    border-radius: 0;
+    transform: skewX(-16deg);
+    background: var(--accent-primary);
+}
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx .dai-card-heading > small { color: var(--ink-secondary); }
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx .dai-page-heading h3 { font-family: var(--font-serif); font-weight: 900; letter-spacing: 0.06em; color: var(--ink-primary); }
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx .dai-page-heading p { color: var(--ink-secondary); }
+
+/* ---- 按钮 = btn-primary / btn-ghost（源 1897-1920 行逐字） ---- */
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx :is(.dai-button, .dai-run-button) {
+    border: 0;
+    border-radius: 0;
+    clip-path: var(--cut-xs);
+    background: var(--accent-primary);
+    color: #fff;
+    font-weight: 700;
+    box-shadow: none;
+    transition: all 0.2s ease;
+}
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx :is(.dai-button, .dai-run-button):hover:not(:disabled) { background: var(--accent-primary-hover); transform: translateY(-1px); box-shadow: none; }
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx :is(.dai-secondary-button, .dai-button-ghost) {
+    border: 0;
+    border-radius: 0;
+    clip-path: var(--cut-xs);
+    background: var(--bg-subtle);
+    color: var(--ink-primary);
+    font-weight: 700;
+    box-shadow: none;
+    transition: all 0.2s ease;
+}
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx :is(.dai-secondary-button, .dai-button-ghost):hover:not(:disabled) { background: var(--border-soft); }
+/* ＋登记/配置小钮 = plugin-cfg-btn（源 1728-1741 行逐字） */
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx .dai-impact-edit {
+    clip-path: var(--cut-xs);
+    border-radius: 0;
+    background: var(--accent-primary-soft);
+    border: 1px solid var(--accent-primary-soft);
+    color: var(--accent-primary);
+    font-weight: 700;
+}
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx .dai-impact-edit:hover { background: var(--accent-primary); color: #fff; }
+
+/* ---- 开关 = switch-btn（源 1744-1774 行逐字） ---- */
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx :is(.dai-overview-switch input, .dai-feature-toggle input, .dai-setting-toggle input[type="checkbox"], .dai-orb-switch input) {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 42px;
+    height: 22px;
+    margin: 0;
+    padding: 0;
+    flex: none;
+    position: relative;
+    background: var(--bg-subtle);
+    background-image: none;
+    border: 1.5px solid var(--border-soft);
+    border-radius: 0;
+    clip-path: var(--cut-xs);
+    transition: all 0.24s var(--ease-out-expo);
+    cursor: pointer;
+}
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx :is(.dai-overview-switch input, .dai-feature-toggle input, .dai-setting-toggle input[type="checkbox"], .dai-orb-switch input)::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 3px;
+    width: 14px;
+    height: 14px;
+    background: var(--ink-muted);
+    transition: transform 0.24s var(--ease-spring), background 0.2s ease;
+}
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx :is(.dai-overview-switch input, .dai-feature-toggle input, .dai-setting-toggle input[type="checkbox"], .dai-orb-switch input):checked {
+    background: var(--accent-primary-soft);
+    background-image: none;
+    border-color: var(--accent-primary);
+}
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx :is(.dai-overview-switch input, .dai-feature-toggle input, .dai-setting-toggle input[type="checkbox"], .dai-orb-switch input):checked::after {
+    transform: translateX(18px);
+    background: var(--accent-primary);
+}
+
+/* ---- 文本输入（载体适配⑥：参考稿未给样式，按其表面语言补齐） ---- */
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea) {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-soft);
+    border-radius: 0;
+    color: var(--ink-primary);
+}
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea):focus { border-color: var(--accent-primary); outline: none; }
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx ::placeholder { color: var(--ink-muted); }
+
+/* ---- 主题选择 = theme-switcher / theme-dot-btn（源 423-454 行逐字） ---- */
+.dai-settings-panel.dpx .dai-theme-picker {
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-soft);
+    border-radius: 0;
+    clip-path: var(--cut-xs);
+    padding: 6px;
+    gap: 4px;
+}
+.dai-settings-panel.dpx .dai-theme-picker legend { color: var(--ink-secondary); font-weight: 700; }
+.dai-settings-panel.dpx .dai-theme-option {
+    clip-path: var(--cut-xs);
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--ink-secondary);
+    font-weight: 600;
+    transition: all 0.2s ease;
+}
+.dai-settings-panel.dpx .dai-theme-option:hover { color: var(--ink-primary); background: var(--bg-elevated); }
+.dai-settings-panel.dpx .dai-theme-option:has(input:checked) { background: var(--bg-elevated); color: var(--ink-primary); outline: none; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.09); }
+.dai-settings-panel.dpx .dai-theme-option input { accent-color: var(--accent-primary); }
+/* swatch = 参考稿 10px 菱形（源 456-463 行逐字；渐变见上方色板段，与参考稿 HTML 同串） */
+.dai-settings-panel.dpx .dai-theme-swatch:is([data-swatch="qinglian"], [data-swatch="xuantie"], [data-swatch="guling"], [data-swatch="danta"]) {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    transform: rotate(45deg);
+    border: 1px solid rgba(0, 0, 0, 0.2);
+}
+
+/* ---- 列表/格子 = stat-cell / entity-row 语言（源 829-915 行逐字） ---- */
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx :is(.dai-cap-cell, .dai-world-tile, .dai-status-list li) {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-faint);
+    border-radius: 0;
+    box-shadow: none;
+}
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx .dai-module-row {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-soft);
+    border-left: 3px solid var(--accent-primary);
+    border-radius: 0;
+}
+/* 模式药丸 = mode-pill（源 1470-1483 行逐字） */
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx .dai-segmented-button {
+    clip-path: var(--cut-xs);
+    border: 0;
+    border-radius: 0;
+    background: var(--bg-subtle);
+    color: var(--ink-secondary);
+    font-weight: 700;
+}
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx .dai-segmented-button.is-active,
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx .dai-segmented-button[aria-pressed="true"] { background: var(--ink-primary); color: var(--ink-inverse); }
+/* 弹窗标记 = modal-tag（源 1843-1851 行逐字） */
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx .dai-orb-mode-badge,
+:is(.dai-settings-panel, .dai-root, .dai-orb).dpx .dai-run-badge[data-state="running"] {
+    background: var(--accent-primary);
+    color: #fff;
+    clip-path: var(--cut-xs);
+    border-radius: 0;
+}
+
+/* ==========================================================================
+   悬浮球 ＝ floating-capsule / orb-trigger / cap-btn（源 1925-2088 行逐字，形态适配④）
+   ========================================================================== */
+/* 悬浮球：只换皮、不动排版——胶囊/球/图标的几何全部沿用旧主题那一套
+   （3rem 胶囊、2.9rem 图标格、JS 高度公式原样），表面取参考稿：
+   2px 墨框胶囊 + 白瓷底 + float 投影，球心参考稿原版双 SVG。 */
+.dai-orb.dpx .dai-orb-capsule {
+    border: 2px solid var(--border-ink);
+    background: var(--bg-elevated);
+    box-shadow: var(--shadow-float);
+}
+.dai-orb.dpx[data-state="expanded"] .dai-orb-capsule { border-color: var(--accent-primary); }
+.dai-orb.dpx .dai-orb-ball {
+    padding: 0;
+    background: transparent;
+    color: var(--accent-primary);
+    box-shadow: none;
+    transition: transform 0.25s ease;
+}
+/* v1.31：环撤掉后球心只剩火种图标，padding 归零会让它撑满 48px 的球、看着比原来大一圈；
+   钉回环在时的 20px，视觉尺寸与以前一致。 */
+.dai-orb.dpx .dai-orb-ball > svg { width: 20px; height: 20px; }
+.dai-orb.dpx .dai-orb-ball:hover { transform: scale(1.06); filter: none; }
+/* 球心：v1.30 起按用户要求撤掉会转的虚线斗气环（orb-ring），只留火种图标；
+   环与火心那两套 SVG 已从 index.js 移除，这里不再有对应样式。 */
+.dai-orb.dpx .dai-orb-ball svg { animation: none; }
+/* 图标：几何不动（3rem×2.9rem 格、svg 撑满格子），只换参考稿配色——
+   平态墨灰、悬停/激活主强调软底。 */
+.dai-orb.dpx .dai-orb-icon { color: var(--ink-muted); background: transparent; }
+.dai-orb.dpx .dai-orb-icon:hover { background: var(--accent-primary-soft); color: var(--accent-primary); }
+.dai-orb.dpx .dai-orb-icon.is-active { background: var(--accent-primary-soft); color: var(--accent-primary); box-shadow: none; }
+/* 信息窗行尾的空标记槽占着 144px 定宽，把「使用酒馆连接」这类值挤成竖排三行：空了就退场。 */
+.dai-orb.dpx .dai-orb-row-marks:empty { display: none; }
+
+/* ---- 信息窗/小卡 = modal-dialog 表面（源 1799-1876 行逐字） ---- */
+.dai-orb.dpx :is(.dai-orb-panel, .dai-orb-pop) {
+    border: 2px solid var(--border-ink);
+    border-radius: 0;
+    background: var(--bg-surface);
+    box-shadow: 8px 8px 0px rgba(15, 20, 26, 0.28);
+}
+.dai-orb.dpx :is(.dai-orb-panel-head, .dai-orb-pop-head) {
+    background: var(--bg-elevated);
+    border-bottom: 1.5px solid var(--border-ink);
+    position: relative;
+}
+.dai-orb.dpx :is(.dai-orb-panel-head, .dai-orb-pop-head)::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image: radial-gradient(var(--halftone-dot) 1.3px, transparent 1.3px);
+    background-size: 8px 8px;
+    pointer-events: none;
+}
+.dai-orb.dpx :is(.dai-orb-panel-head, .dai-orb-pop-head) > * { position: relative; }
+.dai-orb.dpx :is(.dai-orb-panel-head b, .dai-orb-pop-head b, .dai-orb-pop-name) { font-family: var(--font-serif); font-weight: 900; letter-spacing: 0.06em; color: var(--ink-primary); }
+.dai-orb.dpx :is(.dai-orb-panel-head small, .dai-orb-pop-head small) { color: var(--ink-muted); }
+.dai-orb.dpx :is(.dai-orb-panel-close, .dai-orb-pop-close) {
+    width: 30px;
+    height: 30px;
+    min-width: 30px;
+    padding: 0;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-soft);
+    clip-path: var(--cut-xs);
+    border-radius: 0;
+    font-weight: 700;
+    color: var(--ink-primary);
+}
+.dai-orb.dpx :is(.dai-orb-panel-close, .dai-orb-pop-close):hover { background: var(--accent-secondary); color: #fff; border-color: var(--accent-secondary); }
+
+/* ---- 球面列表/按钮 = entity-row（源 894-915 行）+ cap-btn（源 2056-2088 行）逐字 ---- */
+.dai-orb.dpx .dai-orb-entry {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-soft);
+    border-left: 3px solid var(--accent-primary);
+    border-radius: 0;
+    transition: all 0.2s var(--ease-out-expo);
+}
+.dai-orb.dpx .dai-orb-entry:hover { border-color: var(--border-ink); border-left-color: var(--accent-secondary); transform: translateX(2px); box-shadow: var(--shadow-comic); }
+.dai-orb.dpx :is(.dai-orb-action, .dai-orb-group-all) {
+    clip-path: var(--cut-xs);
+    border: 0;
+    border-radius: 0;
+    background: var(--bg-subtle);
+    color: var(--ink-primary);
+    font-weight: 700;
+}
+.dai-orb.dpx :is(.dai-orb-action, .dai-orb-group-all):hover { background: var(--accent-primary); color: #fff; transform: translateY(-1px); }
+.dai-orb.dpx .dai-orb-channel-mark { font-family: var(--font-mono); background: var(--bg-subtle); border-radius: 0; }
+/* NPC 对话气泡 = dialogue-bubble 语言（源 1210-1248 行） */
+.dai-orb.dpx :is(.dai-npc-chat-msg, .dai-npc-chat-input) { border-radius: 0; background: var(--bg-elevated); }
+.dai-orb.dpx .dai-npc-chat-msg.is-player { background: var(--accent-primary-soft); border-color: var(--accent-primary); }
+
+/* ---- 提醒 = toast-item（源 2102-2112 行逐字） ---- */
+.dai-orb.dpx .dai-orb-toast {
+    background: var(--ink-primary);
+    color: var(--ink-inverse);
+    border: 0;
+    border-left: 3.5px solid var(--accent-primary);
+    clip-path: var(--cut-xs);
+    border-radius: 0;
+    box-shadow: var(--shadow-float);
+    animation: dpx-toastIn 0.28s var(--ease-out-expo) both;
+}
+.dai-orb.dpx .dai-orb-toast :is(.dai-orb-toast-icon, .dai-orb-toast-name, .dai-orb-toast-text) { color: var(--ink-inverse); }
+/* 语气映射（载体适配：参考稿 toast 单一样式，成败态映射主/次强调色） */
+.dai-orb.dpx .dai-orb-toast.is-good { border-left-color: var(--accent-primary); }
+.dai-orb.dpx .dai-orb-toast.is-good :is(.dai-orb-toast-icon, .dai-orb-toast-name) { color: var(--accent-primary); }
+.dai-orb.dpx .dai-orb-toast.is-bad { border-left-color: var(--accent-secondary); }
+.dai-orb.dpx .dai-orb-toast.is-bad :is(.dai-orb-toast-icon, .dai-orb-toast-name) { color: var(--accent-secondary); }
+
+/* ---- 居中弹窗（dai-agent-modal）= modal-dialog 表面（源 1799-1815 行逐字） ---- */
+:is(.dai-root, .dai-settings-panel).dpx .dai-agent-modal-dialog {
+    border: 2px solid var(--border-ink);
+    border-radius: 0;
+    background: var(--bg-surface);
+    box-shadow: 8px 8px 0px rgba(15, 20, 26, 0.28);
+}
+
+/* ---- 关键帧：源 2128-2146 行逐字，更名 dpx-*（载体适配③） ---- */
+@keyframes dpx-panelFadeIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+@keyframes dpx-spinSlow {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+@keyframes dpx-pulseSoft {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.82); }
+}
+@keyframes dpx-toastIn {
+    from { opacity: 0; transform: translateX(16px); }
+    to { opacity: 1; transform: translateX(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+        :is(.dai-settings-panel, .dai-root, .dai-orb).dpx :is(.dai-button, .dai-run-button, .dai-secondary-button, .dai-button-ghost) { transition: none !important; }
+}
+
+/* v1.29：能力检测徽章（.dai-capability）原来一条样式都没有，它挂在 .dai-root 这个 0×0 的
+ * 挂载点里，宽度塌成 0，文字只能一个一个字往下排——在「斗破苍穹」那张卡左侧就挂出一条
+ * 竖着念的「酒馆能力已检测 已发现 3 项能力」。这里给它一个正经的小徽章位置：
+ * 左下角一条、限制宽度、可换行，十秒后自己淡出，不挡界面。 */
+.dai-capability {
+    position: fixed;
+    left: 12px;
+    bottom: 12px;
+    z-index: 9997;
+    max-width: min(48ch, 62vw);
+    padding: 6px 10px;
+    border: 1px solid var(--dai-border);
+    border-left: 3px solid var(--dai-accent);
+    border-radius: 3px;
+    background: var(--dai-surface);
+    color: var(--dai-text);
+    font-size: var(--dai-fs-sm);
+    line-height: 1.5;
+    box-shadow: 0 8px 22px #0007;
+    white-space: normal;
+    word-break: break-word;
+    pointer-events: none;
+    animation: dai-capability-fade 10s ease forwards;
+}
+.dai-capability-details { display: block; margin-top: 2px; color: var(--dai-muted); font-size: var(--dai-fs-xs); }
+.dai-capability-degraded, .dai-capability-unknown { border-left-color: var(--dai-warn, #a33c2f); }
+@keyframes dai-capability-fade { 0%, 82% { opacity: 1; } 100% { opacity: 0; visibility: hidden; } }
