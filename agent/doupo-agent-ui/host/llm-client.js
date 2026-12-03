@@ -1,4 +1,4 @@
-﻿const TYPES = new Set(['query', 'conversation', 'explicit_action', 'time_advance', 'due_event', 'historical_operation', 'system_operation', 'unclear']);
+const TYPES = new Set(['query', 'conversation', 'explicit_action', 'time_advance', 'due_event', 'historical_operation', 'system_operation', 'unclear']);
 const TASKS = new Set(['ordinary_interaction', 'explicit_action', 'complex_action', 'system_operation', 'historical_operation', 'time_advance', 'unclear']);
 const EFFECT_TYPES = new Set(['set', 'add', 'remove']);
 
@@ -533,14 +533,9 @@ export function createLlmClient({ getSettings, getContext, fetchImpl, capture = 
         const settings = getSettings() ?? {};
         const llm = settings.llm ?? {};
         const context = getContext?.();
-        // 全局统管：开关打开且全局自定义连接配齐了，扩展发起的每一次调用都走这一套——
-        // 各功能页里选的"跟随酒馆 / 自定义"连同各自填的地址模型都暂时让位（正文生成是酒馆
-        // 自己发的，不经过这里，天然不受影响）。全局没配齐就按原逻辑走，不把人锁在门外。
-        if (llm.governAll === true && llm.mode === 'custom'
-            && typeof llm.baseUrl === 'string' && llm.baseUrl.trim()
-            && typeof llm.model === 'string' && llm.model.trim()) {
-            return { kind: 'openai', llm, governed: true, fetchImpl: fetchImpl ?? globalThis.fetch };
-        }
+        // v1.39：原来的「全局统管」（llm.governAll + 全局手填地址/模型接管一切调用）已整块删除。
+        // 用户口径是「每个功能选哪套方案就读那套方案的参数，没绑就跟随酒馆」——统管恰好把这条覆盖掉，
+        // 而且它依赖的 llm.baseUrl/llm.model 手填字段也已删除，开关本身再也点不亮。
         // 这一次调用自带的自定义接口：地址优先用它，密钥/服务商/模型缺哪项就沿用全局。
         const own = hint === 'custom' && custom && typeof custom === 'object' && typeof custom.baseUrl === 'string' && custom.baseUrl.trim()
             ? { ...llm, baseUrl: custom.baseUrl.trim(), apiKey: typeof custom.apiKey === 'string' && custom.apiKey.trim() ? custom.apiKey.trim() : llm.apiKey, provider: custom.provider || llm.provider, model: typeof custom.model === 'string' && custom.model.trim() ? custom.model.trim() : llm.model, ...(custom.stream === true ? { stream: true } : {}) }
@@ -594,15 +589,20 @@ export function createLlmClient({ getSettings, getContext, fetchImpl, capture = 
             throw error;
         }
         const llm = connection.llm ?? {};
-        // 全局统管接管时，单次调用的连接与参数选择一并让位。
-        if (connection.governed) overrides = {};
+        // 这一次调用是不是由「API设置方案」驱动的：方案给的 overrides 一定带 connection:'custom' + custom 对象。
+        // 用户口径（2026-12-04）：功能绑了方案就整套按方案发，方案里没填的参数（0＝不指定）就不发，
+        // 不再拿全局 llm.temperature/llm.maxTokens 之类的死值兜底——那是手填连接时代的遗留，用户看不见也改不了。
+        const fromPreset = overrides.connection === 'custom'
+            && overrides.custom && typeof overrides.custom === 'object';
         // 单次覆盖：世界决定等调用可以在设置里指定自己的模型与温度（酒馆连接模式下模型沿用当前选择）。
         const temperature = Number.isFinite(Number(overrides.temperature))
             ? Math.min(2, Math.max(0, Number(overrides.temperature)))
-            : Number.isFinite(Number(llm.temperature)) ? Number(llm.temperature) : 0.7;
+            : fromPreset ? undefined
+                : Number.isFinite(Number(llm.temperature)) ? Number(llm.temperature) : 0.7;
         const maxTokens = Number.isFinite(Number(overrides.maxTokens)) && Number(overrides.maxTokens) > 0
             ? Math.max(64, Math.floor(Number(overrides.maxTokens)))
-            : Number.isFinite(Number(llm.maxTokens)) ? Math.max(64, Math.floor(Number(llm.maxTokens))) : 2048;
+            : fromPreset ? undefined
+                : Number.isFinite(Number(llm.maxTokens)) ? Math.max(64, Math.floor(Number(llm.maxTokens))) : 2048;
         const model = typeof overrides.model === 'string' && overrides.model.trim() ? overrides.model.trim() : llm.model;
         // 单次等待上限：优先读「秒」版设置（llm.timeoutSec，1~600 秒），老玩家填过的毫秒版（llm.timeoutMs）继续认，都没有默认 60 秒。
         const timeoutSec = Number(llm.timeoutSec);
@@ -620,15 +620,16 @@ export function createLlmClient({ getSettings, getContext, fetchImpl, capture = 
         const maxTokensSet = Number.isFinite(Number(overrides.maxTokens)) && Number(overrides.maxTokens) > 0;
         // 自定义接口路径的兜底：这次调用没指定采样参数时，用“模型与连接”页填的全局值（0 = 不指定）。
         // 跟随酒馆的路径不用全局兜底——酒馆有自己的采样设置，不越权临时改。
+        // 由方案驱动的调用也不用全局兜底（v1.39）：方案里没填就是不指定，别拿用户看不见的全局值补上。
         const fallbackNumber = (value, { min, max, exclusiveZero = true }) => {
             const num = Number(value);
             if (!Number.isFinite(num)) return undefined;
             if (exclusiveZero ? num <= 0 : num === 0) return undefined;
             return Math.min(max, Math.max(min, num));
         };
-        const effectiveTopP = Number.isFinite(topP) ? topP : fallbackNumber(llm.topP, { min: 0, max: 1 });
-        const effectivePresence = Number.isFinite(presencePenalty) ? presencePenalty : fallbackNumber(llm.presencePenalty, { min: -2, max: 2, exclusiveZero: false });
-        const effectiveFrequency = Number.isFinite(frequencyPenalty) ? frequencyPenalty : fallbackNumber(llm.frequencyPenalty, { min: -2, max: 2, exclusiveZero: false });
+        const effectiveTopP = Number.isFinite(topP) ? topP : fromPreset ? undefined : fallbackNumber(llm.topP, { min: 0, max: 1 });
+        const effectivePresence = Number.isFinite(presencePenalty) ? presencePenalty : fromPreset ? undefined : fallbackNumber(llm.presencePenalty, { min: -2, max: 2, exclusiveZero: false });
+        const effectiveFrequency = Number.isFinite(frequencyPenalty) ? frequencyPenalty : fromPreset ? undefined : fallbackNumber(llm.frequencyPenalty, { min: -2, max: 2, exclusiveZero: false });
 
         if (connection.kind === 'sillytavern') {
             // 两个签名时代：1.14+ 的静默/独立生成收对象（形参全带默认值，fn.length === 0）并保留
@@ -723,19 +724,22 @@ export function createLlmClient({ getSettings, getContext, fetchImpl, capture = 
                 headers.authorization = `Bearer ${apiKey}`;
             }
         }
+        // Anthropic 协议的 max_tokens 是必填项：方案里没填（＝不指定）时只能给一个下限兜底，
+        // 这不是行为死值，是协议要求；OpenAI 兼容路径没填就不发，交给服务端默认。
+        const anthropicMaxTokens = Number.isFinite(maxTokens) ? maxTokens : 4096;
         const body = isAnthropic
             ? {
                 model: model || undefined,
-                max_tokens: maxTokens,
-                temperature,
+                max_tokens: anthropicMaxTokens,
+                ...(Number.isFinite(temperature) ? { temperature } : {}),
                 ...(Number.isFinite(effectiveTopP) ? { top_p: effectiveTopP } : {}),
                 system,
                 messages: [{ role: 'user', content: user }],
             }
             : {
                 model: model || undefined,
-                temperature,
-                max_tokens: maxTokens,
+                ...(Number.isFinite(temperature) ? { temperature } : {}),
+                ...(Number.isFinite(maxTokens) ? { max_tokens: maxTokens } : {}),
                 ...(Number.isFinite(effectiveTopP) ? { top_p: effectiveTopP } : {}),
                 ...(Number.isFinite(effectivePresence) ? { presence_penalty: effectivePresence } : {}),
                 ...(Number.isFinite(effectiveFrequency) ? { frequency_penalty: effectiveFrequency } : {}),

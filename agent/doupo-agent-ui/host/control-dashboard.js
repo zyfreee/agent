@@ -71,6 +71,15 @@ export function buildControlDashboard({ settings = {}, records = [], tasks = [],
     // NPC 决策与其他功能一样挂行：计划重估等事件直接亮在这一行；简略版不开放该功能，行随版本隐藏。
     const advanced = settings.apiMode === 'advanced';
     const lite = settings.apiMode === 'lite';
+    // v1.39：模型与连接这一行改成读「llm.apiPreset 绑了哪套方案」——手填连接字段（含
+    // useSillyTavernConnection）已经删除，再拿它显示「独立连接」是骗人的。
+    const llmPresetId = typeof settings.llm?.apiPreset === 'string' ? settings.llm.apiPreset : '';
+    const llmPreset = llmPresetId && Array.isArray(settings.api?.presets)
+        ? settings.api.presets.find(item => item?.id === llmPresetId)
+        : null;
+    const llmConfiguration = llmPreset
+        ? `方案 · ${llmPreset.name || '未命名'}`
+        : '跟随酒馆';
     const modules = MODULES.filter(module => (module.id !== 'plot' || advanced) && (module.id !== 'npc' || !lite)).map(module => {
         const enabled = readEnabled(module);
         const record = scopedRecords.filter(item => (module.stage && item.stage === module.stage && STAGES[item.event])
@@ -82,7 +91,7 @@ export function buildControlDashboard({ settings = {}, records = [], tasks = [],
         return {
             id: module.id, title: module.title,
             enabled,
-            configuration: enabled === null ? (settings.llm?.useSillyTavernConnection !== false ? '使用酒馆连接' : '使用独立连接')
+            configuration: enabled === null ? llmConfiguration
                 : enabled ? (settings.enabled === false ? '已开启 · 总控已暂停' : '已开启') : '已关闭',
             state: state?.[0] ?? 'idle', label: state?.[1] ?? '暂无记录',
             summary: state ? (record.event === 'stage_failed' ? FAILURE_REASONS[record.outcome] ?? state[2] : state[2]) : idleSummary,

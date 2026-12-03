@@ -13,9 +13,13 @@ const storage = createHostStorage({ getContext: () => context });
 assert.deepEqual(storage.settings().value, DEFAULT_SETTINGS);
 context.extensionSettings.doupo_agent_ui.showOrb = false;
 assert.equal(storage.settings().value.showOrb, false);
-assert.equal(storage.settings().value.llm.model, '');
-assert.equal(storage.updateSettings({ llm: { model: 'test-model' }, enableWorldProgress: false }).value.llm.model, 'test-model');
-assert.equal(storage.settings().value.llm.maxTokens, 2048);
+assert.equal(storage.settings().value.llm.apiPreset, '');
+assert.equal(storage.updateSettings({ llm: { apiPreset: 'p-test' }, enableWorldProgress: false }).value.llm.apiPreset, 'p-test');
+// v1.39 用户口径「死值全删、一切读方案」：手填连接与全局采样字段不再有默认值，
+// 连接/温度/上限只认 API设置方案，没绑就跟随酒馆（见 llm-client 的 fromPreset 分支）。
+for (const dead of ['provider', 'baseUrl', 'apiKey', 'model', 'temperature', 'maxTokens', 'topP', 'presencePenalty', 'frequencyPenalty']) {
+    assert.equal(storage.settings().value.llm[dead], undefined, `llm.${dead} 不该再有默认值`);
+}
 assert.equal(storage.settings().value.enableWorldProgress, false);
 assert.equal((await storage.saveSettings()).status, 'saved');
 assert.equal(context.saveSettingsDebouncedCalls, 1);
@@ -46,8 +50,10 @@ assert.equal(context.chatMetadata.doupo_agent_world, undefined);
 assert.equal(context.chatMetadata.doupo_agent_impact, undefined);
 assert.equal(context.chatMetadata.doupo_agent_self, undefined);
 // Migrate pre-theme settings without discarding the user's existing nested fields.
+// v1.39/schemaVersion 17 起手填连接与采样字段退役（llm.model/apiKey 等），
+// 所以用仍然有效的 llm.timeoutSec 当“老存档里的用户值没被冲掉”的哨兵。
 context.extensionSettings.doupo_agent_ui = {
-    schemaVersion: 3, ui: { compact: true }, llm: { model: 'existing-model', apiKey: 'fixture-key' },
+    schemaVersion: 3, ui: { compact: true }, llm: { timeoutSec: 45 },
 };
 assert.equal(storage.settings().value.ui.theme, 'gilt');
 assert.equal(storage.settings().value.schemaVersion, DEFAULT_SETTINGS.schemaVersion);
@@ -59,7 +65,7 @@ for (const theme of ['graphite', 'parchment', 'gilt', 'qinglian']) {
     const updated = storage.updateSettings({ ui: { theme } }).value;
     assert.equal(updated.ui.theme, theme);
     assert.equal(updated.ui.compact, true);
-    assert.equal(updated.llm.model, 'existing-model');
+    assert.equal(updated.llm.timeoutSec, 45);
     await storage.saveSettings();
     assert.equal(createHostStorage({ getContext: () => context }).settings().value.ui.theme, theme);
 }
@@ -67,8 +73,8 @@ for (const theme of ['graphite', 'parchment', 'gilt', 'qinglian']) {
 assert.equal(storage.updateSettings({ ui: { theme: 'comic-xuantie' } }).value.ui.theme, 'xuantie');
 assert.equal(storage.updateSettings({ ui: { theme: 'comic-danta' } }).value.ui.theme, 'danta');
 assert.equal(storage.updateSettings({ ui: { theme: 'invalid' } }).value.ui.theme, 'gilt');
-assert.equal(storage.updateSettings({ llm: { temperature: 0.4 } }).value.llm.model, 'existing-model');
-assert.equal(storage.settings().value.llm.apiKey, 'fixture-key');
+assert.equal(storage.updateSettings({ llm: { temperature: 0.4 } }).value.llm.timeoutSec, 45, 'v1.39：llm 手填字段已退役，写入也不会复活');
+assert.equal(storage.settings().value.llm.apiKey, undefined, 'v1.39：llm.apiKey 已退役');
 assert.equal(createHostStorage().settings().status, 'unavailable');
 assert.equal(createHostStorage().updateSettings({ ui: { theme: 'white' } }).status, 'unavailable');
 assert.equal((await createHostStorage().saveSettings()).status, 'unavailable');
@@ -89,16 +95,16 @@ assert.equal(createHostStorage({ getContext: () => explicitMode }).settings().va
 // 结算设置：settle 二层嵌套合并——改一个类别提示词不丢其他类别，模型/温度覆盖正常。
 const settleContext = { extensionSettings: {} };
 const settleStorage = createHostStorage({ getContext: () => settleContext });
-assert.equal(settleStorage.settings().value.settle.temperature, 0.2);
+assert.equal(settleStorage.settings().value.settle.temperature, undefined, 'v1.39：settle 手填温度已删，只认方案');
 assert.deepEqual(settleStorage.settings().value.settle.prompt, {});
 settleStorage.updateSettings({ settle: { prompt: { alchemy: '丹药规则A' } } });
 assert.equal(settleStorage.settings().value.settle.prompt.alchemy, '丹药规则A');
 settleStorage.updateSettings({ settle: { prompt: { cultivation: '修炼规则B' } } });
 assert.equal(settleStorage.settings().value.settle.prompt.alchemy, '丹药规则A', '改 cultivation 不丢 alchemy');
 assert.equal(settleStorage.settings().value.settle.prompt.cultivation, '修炼规则B');
-settleStorage.updateSettings({ settle: { temperature: 0.5 } });
-assert.equal(settleStorage.settings().value.settle.temperature, 0.5);
-assert.equal(settleStorage.settings().value.settle.prompt.alchemy, '丹药规则A', '改温度不丢提示词');
+settleStorage.updateSettings({ settle: { resultPrompt: '改写后的判定提示词' } });
+assert.equal(settleStorage.settings().value.settle.resultPrompt, '改写后的判定提示词');
+assert.equal(settleStorage.settings().value.settle.prompt.alchemy, '丹药规则A', '改最终判定提示词不丢分类提示词');
 // 语义检索（memory.embedding）二层嵌套：四个字段各存各的，改一个不能清掉其余三个。
 const embedContext = { extensionSettings: {} };
 const embedStorage = createHostStorage({ getContext: () => embedContext });
@@ -147,7 +153,8 @@ assert.equal(freshStorage.settings().value.self.decideEnabled, true, '改预算�
 // 随后方案迁移把它搬成方案并绑定；纳戒侧死键清掉；纳戒自己的喂楼数留在纳戒侧（v11 起两边各一份）。
 const selfCustomLegacy = { extensionSettings: { doupo_agent_ui: { self: { decideMode: 'custom', decideBaseUrl: 'https://ring.example/v1', decideApiKey: 'ring-key', decideModel: 'ring-model', decideTemperature: 0.3, decideMaxFloors: 9 }, memory: {} } } };
 const migrated = createHostStorage({ getContext: () => selfCustomLegacy }).settings().value;
-assert.equal(migrated.memory.decideMode, 'tavern', '共用键搬完、方案迁移接手后模式落回 tavern');
+// v1.39/schemaVersion 17：手填连接键整体退役，迁移完不留痕（方案已接住，见下面的 ringPreset）。
+assert.equal(migrated.memory.decideMode, undefined, '共用键搬完、方案迁移接手后手填模式键已删');
 const ringPreset = migrated.api.presets.find(item => item.id === migrated.memory.decideApiPreset);
 assert.equal(ringPreset.baseUrl, 'https://ring.example/v1', '纳戒侧手填连接经共用键搬进方案');
 assert.equal(ringPreset.temperature, 0.3);
@@ -164,16 +171,18 @@ migratedContext.extensionSettings.doupo_agent_ui.memory.decideMode = 'tavern';
 migratedContext.extensionSettings.doupo_agent_ui.memory.decideBaseUrl = '';
 migratedContext.extensionSettings.doupo_agent_ui.memory.decideApiKey = '';
 migratedContext.extensionSettings.doupo_agent_ui.memory.decideModel = '';
-assert.equal(createHostStorage({ getContext: () => migratedContext }).settings().value.memory.decideMode, 'tavern', '共用卡改回跟随酒馆不被旧值打回');
+assert.equal(createHostStorage({ getContext: () => migratedContext }).settings().value.memory.decideApiPreset, migrated.memory.decideApiPreset, '共用卡改回跟随酒馆不被旧值打回（v17 后手填键已删，绑定是唯一事实）');
 // 两侧都配过：记忆侧（集中页一直管的那张卡）赢，纳戒侧让位。
 const bothCustom = { extensionSettings: { doupo_agent_ui: { self: { decideMode: 'custom', decideBaseUrl: 'https://ring.example/v1' }, memory: { decideMode: 'custom', decideBaseUrl: 'https://memory.example/v1', decideApiKey: 'mem-key', decideModel: 'mem-model' } } } };
 const bothMigrated = createHostStorage({ getContext: () => bothCustom }).settings().value;
-assert.equal(bothMigrated.memory.decideBaseUrl, 'https://memory.example/v1', '两侧都配过以记忆侧为准');
-assert.equal(bothMigrated.memory.decideModel, 'mem-model');
+const bothPreset = bothMigrated.api.presets.find(item => item.id === bothMigrated.memory.decideApiPreset);
+assert.equal(bothPreset?.baseUrl, 'https://memory.example/v1', '两侧都配过以记忆侧为准');
+assert.equal(bothPreset?.model, 'mem-model');
 // 记忆侧配过、纳戒侧没配过：原样保留。
 const memoryOnly = { extensionSettings: { doupo_agent_ui: { self: {}, memory: { decideMode: 'custom', decideBaseUrl: 'https://memory.example/v1', decideApiKey: 'mem-key', decideModel: 'mem-model' } } } };
 const memoryOnlyMigrated = createHostStorage({ getContext: () => memoryOnly }).settings().value;
-assert.equal(memoryOnlyMigrated.memory.decideBaseUrl, 'https://memory.example/v1', '记忆侧已有配置不被空纳戒覆盖');
+const memoryOnlyPreset = memoryOnlyMigrated.api.presets.find(item => item.id === memoryOnlyMigrated.memory.decideApiPreset);
+assert.equal(memoryOnlyPreset?.baseUrl, 'https://memory.example/v1', '记忆侧已有配置不被空纳戒覆盖');
 // API设置方案：数组整存整取（updateSettings 嵌套合并后 normalize 清洗），绑定键默认空＝手动配置。
 const apiContext = { extensionSettings: {} };
 const apiStorage = createHostStorage({ getContext: () => apiContext });
@@ -191,7 +200,7 @@ const storedPresets = apiStorage.settings().value.api.presets;
 assert.equal(storedPresets.length, 1, '字符串垃圾与全空对象丢掉，正常方案保留');
 assert.equal(storedPresets[0].id, 'p1');
 assert.equal(storedPresets[0].includeBody, 'top_k: 20');
-apiStorage.updateSettings({ settle: { temperature: 0.4 } });
+apiStorage.updateSettings({ settle: { resultPrompt: '改点别的组' } });
 assert.equal(apiStorage.settings().value.api.presets.length, 1, '改别的组不丢方案');
 apiStorage.updateSettings({ llm: { apiPreset: 'p1' } });
 assert.equal(apiStorage.settings().value.llm.apiPreset, 'p1', '功能绑定方案键往返');
@@ -217,8 +226,9 @@ assert.equal(legacyMigrated.world.decideApiPreset, legacyMigrated.memory.decideA
 assert.notEqual(legacyMigrated.llm.apiPreset, legacyMigrated.memory.decideApiPreset);
 assert.equal(legacyMigrated.impact.decideApiPreset, legacyMigrated.api.presets.find(item => item.baseUrl === 'https://impact.example/v1').id);
 assert.equal(legacyMigrated.impact.injectApiPreset, '', 'modelMode=shared 时不给判定官单独迁方案（判定官跟记录员）');
-assert.equal(legacyMigrated.memory.decideMode, 'tavern', '搬完模式落回 tavern');
-assert.equal(legacyMigrated.memory.decideBaseUrl, 'https://api.deepseek.com/v1', '字段值保留（方案里是正本）');
+assert.equal(legacyMigrated.memory.decideMode, undefined, 'v17：搬完手填模式键整体删掉（方案是唯一事实）');
+assert.equal(legacyMigrated.memory.decideBaseUrl, undefined, 'v17：手填地址也删了，值在方案里');
+assert.equal(memoryPreset.baseUrl, 'https://api.deepseek.com/v1', '值确实搬进了方案');
 // 已绑了方案的组：以绑定为准，不重复造方案
 const boundContext = { extensionSettings: { doupo_agent_ui: {
     memory: { decideMode: 'custom', decideBaseUrl: 'https://x/v1', decideApiKey: 'k', decideModel: 'm' },
@@ -233,7 +243,7 @@ const reRunContext = { extensionSettings: { doupo_agent_ui: JSON.parse(JSON.stri
 reRunContext.extensionSettings.doupo_agent_ui.memory.decideApiPreset = '';
 reRunContext.extensionSettings.doupo_agent_ui.api.presets = [];
 const reRun = createHostStorage({ getContext: () => reRunContext }).settings().value;
-assert.equal(reRun.api.presets.length, 0, 'mode 已落回 tavern，删掉的迁移方案不会复生');
+assert.equal(reRun.api.presets.length, 0, '手填键已删，删掉的迁移方案不会复生');
 // schemaVersion 11 拆分：纳戒决定从共用卡拆回独立一路——v10 存档的 memory 绑定与喂料复制给 self 做起点；
 // 版本门保证只跑一次：升级后两侧各改各的，互不回写。
 const v10Context = { extensionSettings: { doupo_agent_ui: {
@@ -371,4 +381,55 @@ assert.equal(v16Migrated.impact.decideApiPreset, 'p1', '绑定不动——旧 ta
 assert.equal(Object.prototype.hasOwnProperty.call(v16Migrated.api.presets[1], 'tavern'), false, '本来就没有 tavern 的方案不受影响');
 const v16Once = createHostStorage({ getContext: () => ({ extensionSettings: { doupo_agent_ui: { schemaVersion: 16, api: { presets: [{ id: 'p1', name: 'x', baseUrl: 'https://a/v1' }] } } } }) }).settings().value;
 assert.equal(Object.prototype.hasOwnProperty.call(v16Once.api.presets[0], 'tavern'), false);
+// schemaVersion 17：手填连接/采样字段全退役——功能只认 API设置方案，没绑＝跟随酒馆。
+// 老档里那些“能填能存但没人读”的键一律从存档清掉，绑定与其余设置一概不动。
+const v16DeadContext = { extensionSettings: { doupo_agent_ui: {
+    schemaVersion: 16,
+    llm: { apiPreset: 'p1', timeoutSec: 30, mode: 'custom', baseUrl: 'https://g/v1', apiKey: 'gk', provider: 'openai', model: 'gm', temperature: 0.7, maxTokens: 2048, topP: 0.9, presencePenalty: 0.1, frequencyPenalty: 0.2, governAll: true, masterTavern: true, emptyRetry: 2 },
+    settle: { apiPreset: 'p1', mode: 'custom', baseUrl: 'https://s/v1', apiKey: 'sk', provider: 'openai', model: 'sm', temperature: 0.2, maxTokens: 1200, topP: 0.5, presencePenalty: 0, frequencyPenalty: 0 },
+    setting: { apiPreset: 'p1', baseUrl: 'https://f/v1', model: 'fm', temperature: 0.3 },
+    world: { decideApiPreset: 'p1', decideMode: 'custom', decideBaseUrl: 'https://w/v1', decideApiKey: 'wk', decideProvider: 'openai', decideModel: 'wm', decideTemperature: 0.4, decideMaxTokens: 1600, decideTopP: 0.8, decidePresencePenalty: 0, decideFrequencyPenalty: 0 },
+    memory: { decideApiPreset: 'p1', decideMode: 'custom', decideBaseUrl: 'https://m/v1', decideModel: 'mm', decideTemperature: 0.5, decideMaxTokens: 1400 },
+    npc: { ledgerApiPreset: 'p1', coldApiPreset: 'p1', ledgerMode: 'custom', ledgerBaseUrl: 'https://l/v1', ledgerModel: 'lm', ledgerTemperature: 0.3, ledgerMaxTokens: 1600, coldMode: 'custom', coldBaseUrl: 'https://c/v1', coldModel: 'cm', coldTemperature: 0.2, coldMaxTokens: 1400 },
+    impact: { decideApiPreset: 'p1', injectApiPreset: 'p1', modelMode: 'shared', decideMode: 'custom', decideBaseUrl: 'https://i/v1', decideModel: 'im', decideTemperature: 0.6, decideMaxTokens: 1800, injectMode: 'custom', injectBaseUrl: 'https://j/v1', injectModel: 'jm', injectTemperature: 0.2, injectMaxTokens: 500, injectTopP: 0.7, injectPresencePenalty: 0, injectFrequencyPenalty: 0 },
+} } };
+const v17Migrated = createHostStorage({ getContext: () => v16DeadContext }).settings().value;
+assert.equal(v17Migrated.schemaVersion, DEFAULT_SETTINGS.schemaVersion);
+for (const key of ['baseUrl', 'apiKey', 'provider', 'model', 'temperature', 'maxTokens', 'topP', 'presencePenalty', 'frequencyPenalty', 'governAll', 'masterTavern']) {
+    assert.equal(v17Migrated.llm[key], undefined, `v17：llm.${key} 已退役`);
+}
+// llm.mode 保留，但老档里的 'custom' 一律归回 'tavern'——手填地址/模型已删，
+// 留 custom 会让 resolveConnection 返回 null，整个扩展被判成“未配置”。
+assert.equal(v17Migrated.llm.mode, 'tavern', 'v17：老档的 custom 模式归回跟随酒馆');
+assert.equal(v17Migrated.llm.apiPreset, 'p1', 'v17：方案绑定不动');
+assert.equal(v17Migrated.llm.timeoutSec, 30, 'v17：仍然有效的设置不动');
+assert.equal(v17Migrated.llm.emptyRetry, 2);
+for (const key of ['mode', 'baseUrl', 'apiKey', 'provider', 'model', 'temperature', 'maxTokens', 'topP', 'presencePenalty', 'frequencyPenalty']) {
+    assert.equal(v17Migrated.settle[key], undefined, `v17：settle.${key} 已退役`);
+    assert.equal(v17Migrated.setting[key], undefined, `v17：setting.${key} 已退役`);
+}
+assert.equal(v17Migrated.settle.apiPreset, 'p1');
+assert.equal(v17Migrated.setting.apiPreset, 'p1');
+for (const group of ['world', 'memory']) {
+    for (const key of ['Mode', 'BaseUrl', 'ApiKey', 'Provider', 'Model', 'Temperature', 'MaxTokens', 'TopP', 'PresencePenalty', 'FrequencyPenalty']) {
+        assert.equal(v17Migrated[group][`decide${key}`], undefined, `v17：${group}.decide${key} 已退役`);
+    }
+    assert.equal(v17Migrated[group].decideApiPreset, 'p1', `v17：${group} 绑定不动`);
+}
+for (const role of ['ledger', 'cold']) {
+    for (const key of ['Mode', 'BaseUrl', 'ApiKey', 'Provider', 'Model', 'Temperature', 'MaxTokens', 'TopP', 'PresencePenalty', 'FrequencyPenalty']) {
+        assert.equal(v17Migrated.npc[`${role}${key}`], undefined, `v17：npc.${role}${key} 已退役`);
+    }
+}
+for (const role of ['decide', 'inject']) {
+    for (const key of ['Mode', 'BaseUrl', 'ApiKey', 'Provider', 'Model', 'Temperature', 'MaxTokens', 'TopP', 'PresencePenalty', 'FrequencyPenalty']) {
+        assert.equal(v17Migrated.impact[`${role}${key}`], undefined, `v17：impact.${role}${key} 已退役`);
+    }
+}
+assert.equal(v17Migrated.impact.modelMode, undefined, 'v17：impact.modelMode 已退役');
+assert.equal(v17Migrated.impact.decideApiPreset, 'p1');
+assert.equal(v17Migrated.impact.injectApiPreset, 'p1');
+// 版本门：已经写过 schemaVersion 17 的存档不再被清（玩家若手改存档仍能留值，代码不读而已）。
+const v17Once = createHostStorage({ getContext: () => ({ extensionSettings: { doupo_agent_ui: { schemaVersion: 17, llm: { temperature: 0.9 } } } }) }).settings().value;
+assert.equal(v17Once.llm.temperature, 0.9, 'v17 版本门已过，不再清值');
 console.log('host storage tests passed');

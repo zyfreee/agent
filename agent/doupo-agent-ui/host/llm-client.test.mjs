@@ -453,47 +453,25 @@ assert.equal(leftoverCalls.length, 0, '劫持路径一次都不该发起');
     off();
 }
 
-// —— 全局统管：开关一开，扩展发起的所有调用（含跟随酒馆、含各功能自带自定义）都走全局连接 ——
+// —— v1.39：原来的「全局统管」（llm.governAll + 全局手填地址/模型接管一切调用）已删除 ——
+// 用户口径是「每个功能选哪套方案就读那套方案，没绑就跟随酒馆」；统管会覆盖这条，且它依赖的
+// llm.baseUrl/llm.model 手填字段也已删除，开关永远点不亮。这里锁住“统管不再生效”的行为。
 {
     const hits = [];
-    const governed = createLlmClient({
+    const client = createLlmClient({
         getSettings: () => ({ llm: { mode: 'custom', baseUrl: 'https://global.example/v1', apiKey: 'sk-global', model: 'global-model', governAll: true } }),
+        getContext: () => ({ generateQuietPrompt: async () => 'from-tavern' }),
         fetchImpl: async (url, options) => {
             hits.push({ url, body: JSON.parse(options.body) });
             return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'ok' } }] }) };
         },
     });
-    await governed.complete({ system: 's', user: 'u', overrides: { connection: 'tavern' } });
-    await governed.complete({ system: 's', user: 'u', overrides: { connection: 'custom', custom: { baseUrl: 'https://other.example/v1', apiKey: 'sk-other', model: 'other-model' } } });
-    assert.equal(hits.length, 2, '两次调用都该发出');
-    for (const hit of hits) {
-        assert.ok(hit.url.startsWith('https://global.example/v1'), `统管后应走全局地址：${hit.url}`);
-        assert.equal(hit.body.model, 'global-model', '统管后模型应是全局模型');
-    }
-    const flat = JSON.stringify(hits);
-    assert.ok(!flat.includes('other.example') && !flat.includes('sk-other'), '功能自带的连接在统管期间让位');
-    // 全局没配齐（缺模型名）时按原逻辑走，不把人锁在门外
-    const fallback = createLlmClient({
-        getSettings: () => ({ llm: { mode: 'custom', baseUrl: 'https://global.example/v1', governAll: true } }),
-        getContext: () => ({ generateQuietPrompt: async () => 'from-tavern' }),
-    });
-    assert.equal(await fallback.complete({ system: 's', user: 'u', overrides: { connection: 'tavern' } }), 'from-tavern', '全局没配齐应回落原逻辑');
-}
-
-// 全局统管不能把其他方案的模型、附加请求体或认证标头带到全局端点。
-{
-    let sent;
-    const client = createLlmClient({
-        getSettings: () => ({ llm: { mode: 'custom', governAll: true, baseUrl: 'https://global.example/v1', apiKey: 'global-only', model: 'global-model' } }),
-        fetchImpl: async (url, options) => {
-            sent = { url, headers: options.headers, body: JSON.parse(options.body) };
-            return { ok: true, json: async () => ({ choices: [{ message: { content: 'ok' } }] }) };
-        },
-    });
-    await client.complete({ system: 's', user: 'u', overrides: { model: 'preset-model', extraBody: { model: 'extra-model' }, excludeBody: ['messages'], headers: { authorization: 'Bearer preset-only' } } });
-    assert.equal(sent.body.model, 'global-model');
-    assert.equal(sent.headers.authorization, 'Bearer global-only');
-    assert.ok(Array.isArray(sent.body.messages));
+    assert.equal(await client.complete({ system: 's', user: 'u', overrides: { connection: 'tavern' } }), 'from-tavern', '统管已删：跟随酒馆的调用必须真的走酒馆');
+    assert.equal(hits.length, 0, '统管已删：跟随酒馆的调用不许被全局手填连接劫走');
+    await client.complete({ system: 's', user: 'u', overrides: { connection: 'custom', custom: { baseUrl: 'https://other.example/v1', apiKey: 'sk-other', model: 'other-model' } } });
+    assert.equal(hits.length, 1, '方案驱动的调用照常直连');
+    assert.ok(hits[0].url.startsWith('https://other.example/v1'), '走的是方案自己的地址，不是全局手填地址');
+    assert.equal(hits[0].body.model, 'other-model', '走的是方案自己的模型');
 }
 
 // 自定义请求的截止时间与取消必须覆盖响应体读取，而不只等 HTTP 响应头。

@@ -72,10 +72,12 @@ for (const extra of [{ sessionId: 'chat-b' }, { branchId: 'branch-b' }, { taskId
 assert.equal(moduleOf(build(), 'facts').label, '已返回');
 assert.ok(build({ scope: undefined }).modules.every(module => module.state === 'idle'));
 assert.ok(build({ scope: { ...scope, taskIds: [] } }).modules.every(module => module.state === 'idle'));
-const configured = build({ settings: { enabled: false, setting: { enabled: false }, llm: { useSillyTavernConnection: false } } });
+const configured = build({ settings: { enabled: false, setting: { enabled: false }, llm: { apiPreset: '' } } });
 assert.equal(moduleOf(configured, 'facts').configuration, '已关闭');
 assert.equal(moduleOf(configured, 'world').configuration, '已开启 · 总控已暂停');
-assert.equal(moduleOf(configured, 'llm').configuration, '使用独立连接');
+assert.equal(moduleOf(configured, 'llm').configuration, '跟随酒馆', 'v1.39：没绑方案＝跟随酒馆');
+const presetBound = build({ settings: { enabled: true, llm: { apiPreset: 'p1' }, api: { presets: [{ id: 'p1', name: '深修直连' }] } } });
+assert.equal(moduleOf(presetBound, 'llm').configuration, '方案 · 深修直连', 'v1.39：绑了方案就显示方案名');
 const tasks = [{ ...identity, status: 'completed_saved' }, { ...identity, sessionId: 'chat-b', status: 'failed_unapplied' }];
 assert.equal(build({ tasks }).taskLabel, '已完成并保存');
 assert.equal(moduleOf(build({ tasks }), 'facts').label, '已返回', '任务保存状态不能冒充模块运行结果');

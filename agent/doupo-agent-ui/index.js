@@ -2248,12 +2248,8 @@ function refreshSelfPage(panel) {
     }
 }
 
-/** 生成参数填 0 或留空＝不指定，沿用当前连接/酒馆自己的设置。 */
-function impactParam(value, max = 2) {
-    const num = Number(value);
-    if (value === '' || value === null || value === undefined) return undefined;
-    return Number.isFinite(num) && num > 0 && num <= max ? num : undefined;
-}
+// v1.39：impactParam() 随各功能手填采样字段一起删了——采样参数只认 API设置方案，
+// 方案里填 0 就是不指定（presetToOverrides 的 positive() 已过滤）。
 
 function impactSettings() {
     const settings = currentSettings();
@@ -2266,31 +2262,14 @@ function impactSettings() {
         injectSmart: impact.injectSmart !== false,
         injectMaxLines: Number.isInteger(impact.injectMaxLines) && impact.injectMaxLines > 0 ? impact.injectMaxLines : Infinity,
         injectFloors: Number.isInteger(impact.injectFloors) && impact.injectFloors > 0 ? impact.injectFloors : globalReadFloors(),
-        injectModel: typeof impact.injectModel === 'string' ? impact.injectModel.trim() : '',
-        injectMode: impact.injectMode === 'custom' ? 'custom' : 'tavern',
-        injectBaseUrl: typeof impact.injectBaseUrl === 'string' ? impact.injectBaseUrl.trim() : '',
-        injectApiKey: typeof impact.injectApiKey === 'string' ? impact.injectApiKey.trim() : '',
-        injectProvider: impact.injectProvider === 'anthropic' ? 'anthropic' : impact.injectProvider === 'openai' ? 'openai' : '',
-        modelMode: impact.modelMode === 'split' ? 'split' : 'shared',
+        // v1.39：injectModel/injectMode/injectBaseUrl/injectApiKey/injectProvider/modelMode/decideMode/
+        // decideModel/decideBaseUrl/decideApiKey/decideProvider 与 decide/inject 的 temperature/maxTokens/
+        // topP/两个惩罚项共 21 个字段全删了——手填连接时代的残留，调用点只读 impactModelPlan()
+        // （它直接读 presetOverrides('impactDecide'/'impactInject')），从来没人读这些。
         injectPrompt: typeof impact.injectPrompt === 'string' && impact.injectPrompt.trim() ? impact.injectPrompt.trim() : IMPACT_INJECT_PROMPT,
         decideEnabled: impact.decideEnabled !== false,
         decideAuto: impact.decideAuto !== false,
         decideEvery: Number.isInteger(Number(impact.decideEvery)) && Number(impact.decideEvery) >= 1 ? Number(impact.decideEvery) : 1,
-        decideMode: impact.decideMode === 'custom' ? 'custom' : 'tavern',
-        decideModel: typeof impact.decideModel === 'string' ? impact.decideModel.trim() : '',
-        decideBaseUrl: typeof impact.decideBaseUrl === 'string' ? impact.decideBaseUrl.trim() : '',
-        decideApiKey: typeof impact.decideApiKey === 'string' ? impact.decideApiKey.trim() : '',
-        decideProvider: impact.decideProvider === 'anthropic' ? 'anthropic' : impact.decideProvider === 'openai' ? 'openai' : '',
-        decideTemperature: impactParam(impact.decideTemperature, 2),
-        decideMaxTokens: Number.isInteger(impact.decideMaxTokens) && impact.decideMaxTokens > 0 ? impact.decideMaxTokens : undefined,
-        decideTopP: impactParam(impact.decideTopP, 1),
-        decidePresencePenalty: impactParam(impact.decidePresencePenalty, 2),
-        decideFrequencyPenalty: impactParam(impact.decideFrequencyPenalty, 2),
-        injectTemperature: impactParam(impact.injectTemperature, 2),
-        injectMaxTokens: Number.isInteger(impact.injectMaxTokens) && impact.injectMaxTokens > 0 ? impact.injectMaxTokens : undefined,
-        injectTopP: impactParam(impact.injectTopP, 1),
-        injectPresencePenalty: impactParam(impact.injectPresencePenalty, 2),
-        injectFrequencyPenalty: impactParam(impact.injectFrequencyPenalty, 2),
         prompt: typeof impact.prompt === 'string' && impact.prompt.trim() ? impact.prompt.trim() : IMPACT_DECIDE_PROMPT,
         // 埋下的因（蝴蝶效应）开关：开＝记录员可以连“因/等”一起记、先沉在账本里；
         // 关＝一记下就摆在明面上。它只管要不要埋，不排任何天数。
@@ -2404,23 +2383,15 @@ function npcLedgerBookLines(floors) {
     }
 }
 
-/** 记录员/抄录员/精简共用的调用参数构造：group 决定绑哪张连接卡，任务级温度/上限补丁叠在方案之上。 */
-function npcLedgerOverrides(settings, patch = {}, group = 'npcLedger') {
-    // 绑定了 API设置方案整套走方案；档案抄录/经历精简的任务级温度/上限补丁仍叠在方案之上。
-    // 没绑＝跟随酒馆主连接（采样参数不指定，沿用酒馆/全局；任务级补丁照给）。
-    const bound = presetOverrides(group);
-    if (bound) {
-        return {
-            ...bound,
-            temperature: patch.temperature ?? bound.temperature,
-            maxTokens: patch.maxTokens ?? bound.maxTokens,
-        };
-    }
-    return {
-        connection: 'tavern',
-        temperature: patch.temperature,
-        maxTokens: patch.maxTokens,
-    };
+/**
+ * 各功能的调用参数：绑了哪套 API设置方案就整套走方案（连接/模型/温度/上限/采样参数全按方案）；
+ * 没绑＝跟随酒馆主连接，采样参数一律不指定，酒馆自己那套说了算。
+ * v1.39（用户口径「死值全删、一切读方案」）：这里原来叠着一层任务级温度/上限补丁
+ * （档案抄录 0.2/1200、经历精简 0.2/1600、传闻传播 0.4/1200、NPC 对话 0.8、主动联系 0.7…），
+ * 它会盖掉方案里填的值，用户改了方案却不见效。整层补丁已移除，只留方案。
+ */
+function groupOverrides(group) {
+    return presetOverrides(group) ?? { connection: 'tavern' };
 }
 
 /**
@@ -2480,7 +2451,7 @@ const NPC_EXTRACT_PROTECTED = new Set([
 async function runNpcLedgerExtract({ names = null, overwrite = false } = {}) {
     const settings = npcLedgerSettings();
     if (!settings.enabled) { setNpcLedgerStatus('人物簿已关闭，没有重抽。'); return { status: 'disabled' }; }
-    const overrides = npcLedgerOverrides(settings, { temperature: 0.2, maxTokens: 1200 }, 'npcExtract');
+    const overrides = groupOverrides('npcExtract');
     // 同记录员：自定义连接不查全局，自己的地址/模型填了就能跑。
     if (overrides.connection !== 'custom' && agentLlmClient.availableFor('tavern') !== true) {
         setNpcLedgerStatus('还没配好模型连接：先在“模型设置”页选好连接，才能按世界书重抽。');
@@ -2572,15 +2543,8 @@ function npcLedgerSettings() {
         floors: Number.isInteger(floors) && floors > 0 ? floors : globalReadFloors(),
         // 绑了方案且方案填了接口地址＝自定义连接；没绑、或方案没填地址＝跟随酒馆（见 presetConnection）。
         connection: presetConnection('npcLedger'),
-        model: typeof npc.ledgerModel === 'string' ? npc.ledgerModel.trim() : '',
-        baseUrl: typeof npc.ledgerBaseUrl === 'string' ? npc.ledgerBaseUrl.trim() : '',
-        apiKey: typeof npc.ledgerApiKey === 'string' ? npc.ledgerApiKey.trim() : '',
-        provider: npc.ledgerProvider === 'anthropic' ? 'anthropic' : npc.ledgerProvider === 'openai' ? 'openai' : '',
-        temperature: impactParam(npc.ledgerTemperature, 2),
-        maxTokens: Number.isInteger(npc.ledgerMaxTokens) && npc.ledgerMaxTokens > 0 ? npc.ledgerMaxTokens : undefined,
-        topP: impactParam(npc.ledgerTopP, 1),
-        presencePenalty: impactParam(npc.ledgerPresencePenalty, 2),
-        frequencyPenalty: impactParam(npc.ledgerFrequencyPenalty, 2),
+        // v1.39：model/baseUrl/apiKey/provider/temperature/maxTokens/topP/两个惩罚项全删了——
+        // 它们是手填连接时代的残留，调用点一律走 groupOverrides('npcLedger') 读方案，没人读这些。
         prompt: typeof npc.ledgerPrompt === 'string' && npc.ledgerPrompt.trim() ? npc.ledgerPrompt.trim() : NPC_RECORD_PROMPT,
     };
 }
@@ -2983,7 +2947,7 @@ async function runNpcChatTurn(playerText) {
             system: settings.prompt,
             user: chatUser,
             ...(schema ? { jsonSchema: schema } : {}),
-            overrides: npcLedgerOverrides(settings, { temperature: 0.8 }, 'npcChat'),
+            overrides: groupOverrides('npcChat'),
         });
         if (!continuation.current()) return { status: 'stale' };
         let parsed = parseChatReply(raw);
@@ -2995,7 +2959,7 @@ async function runNpcChatTurn(playerText) {
                 system: `${settings.prompt}\n\n【补记】上一次的输出无法解析。这次只输出一个合法 JSON 对象，不要解释、不要 Markdown 代码块以外的文字。`,
                 user: chatUser,
                 ...(schema ? { jsonSchema: schema } : {}),
-                overrides: npcLedgerOverrides(settings, { temperature: 0.8 }, 'npcChat'),
+                overrides: groupOverrides('npcChat'),
             });
             if (!continuation.current()) return { status: 'stale' };
             parsed = parseChatReply(raw);
@@ -3042,7 +3006,7 @@ async function runNpcChatRecap({ silent = false, session: given = null } = {}) {
             system: NPC_CHAT_RECAP_PROMPT,
             user: buildChatRecapUser({ record, history: session.history, channel: active.channel }),
             ...(settings.connection === 'custom' ? { jsonSchema: NPC_CHAT_RECAP_JSON_SCHEMA } : {}), // 酒馆路径不传 schema（中转站会 400），提示词强制纯 JSON
-            overrides: npcLedgerOverrides(settings, { temperature: 0.2 }, 'npcChat'),
+            overrides: groupOverrides('npcChat'),
         });
         if (!continuation.current()) return { status: 'stale' };
         const parsed = parseChatRecapReply(raw);
@@ -3151,7 +3115,7 @@ async function generateNpcReachoutOpening(item, record) {
             system: settings.prompt,
             user: buildReachoutUser({ record, motive: item.motive, loops: sessionLoops, day: item.day }),
             ...(settings.connection === 'custom' ? { jsonSchema: NPC_REACHOUT_JSON_SCHEMA } : {}), // 酒馆路径不传 schema（中转站会 400）
-            overrides: npcLedgerOverrides(settings, { temperature: 0.7 }, 'npcReachout'),
+            overrides: groupOverrides('npcReachout'),
         });
         const parsed = parseReachoutReply(raw);
         if (parsed.status !== 'ok') throw new Error(parsed.reason);
@@ -3263,24 +3227,13 @@ function npcColdSettings() {
         enabled: settings.enableNpcLedger !== false,
         // 绑了方案且方案填了接口地址＝自定义连接；没绑、或方案没填地址＝跟随酒馆（见 presetConnection）。
         connection: presetConnection('npcCold'),
-        model: typeof npc.coldModel === 'string' ? npc.coldModel.trim() : '',
-        baseUrl: typeof npc.coldBaseUrl === 'string' ? npc.coldBaseUrl.trim() : '',
-        apiKey: typeof npc.coldApiKey === 'string' ? npc.coldApiKey.trim() : '',
-        provider: npc.coldProvider === 'anthropic' ? 'anthropic' : npc.coldProvider === 'openai' ? 'openai' : '',
-        temperature: impactParam(npc.coldTemperature, 2),
-        maxTokens: Number.isInteger(npc.coldMaxTokens) && npc.coldMaxTokens > 0 ? npc.coldMaxTokens : undefined,
-        topP: impactParam(npc.coldTopP, 1),
-        presencePenalty: impactParam(npc.coldPresencePenalty, 2),
-        frequencyPenalty: impactParam(npc.coldFrequencyPenalty, 2),
+        // v1.39：model/baseUrl/apiKey/provider/temperature/maxTokens/topP/两个惩罚项全删了（同上，调用点只读方案）。
         floors: Number.isInteger(npc.ledgerFloors) && npc.ledgerFloors > 0 ? npc.ledgerFloors : globalReadFloors(),
         prompt: typeof npc.coldPrompt === 'string' && npc.coldPrompt.trim() ? npc.coldPrompt.trim() : NPC_COLD_PROMPT,
     };
 }
 
-function npcColdOverrides(settings) {
-    // 绑定了 API设置方案整套走方案；没绑＝跟随酒馆主连接。
-    return presetOverrides('npcCold') ?? { connection: 'tavern' };
-}
+// v1.39：npcColdOverrides 已并入 groupOverrides('npcCold')，只读方案、不带任何写死参数。
 
 function coldFloors(limit) {
     const chat = Array.isArray(getHostContext()?.chat) ? getHostContext().chat : [];
@@ -3385,7 +3338,7 @@ async function runNpcColdPreview() {
                     system: settings.prompt,
                     user: coldUser,
                     jsonSchema: NPC_RECORD_JSON_SCHEMA,
-                    overrides: npcColdOverrides(settings),
+                    overrides: groupOverrides('npcCold'),
                 });
                 if (!continuation.current()) return { status: 'stale' };
                 let parsed = parseNpcRecordReply(raw);
@@ -3396,7 +3349,7 @@ async function runNpcColdPreview() {
                         system: settings.prompt + NPC_RECORD_RETRY_SYSTEM_NOTE,
                         user: buildRecordRetryUser({ user: coldUser, raw, reason: parsed.reason }),
                         jsonSchema: NPC_RECORD_JSON_SCHEMA,
-                        overrides: npcColdOverrides(settings),
+                        overrides: groupOverrides('npcCold'),
                     });
                     if (!continuation.current()) return { status: 'stale' };
                     const retryParsed = parseNpcRecordReply(retryRaw);
@@ -3515,7 +3468,7 @@ async function runAutoExpCondense(names = []) {
         const group = agentNpcLedger.exps().find(item => item.name === name);
         if (!group || group.entries.length < NPC_EXP_AUTO_CONDENSE_THRESHOLD) continue;
         const settings = npcLedgerSettings();
-        if (npcLedgerOverrides(settings, {}, 'npcExp').connection !== 'custom' && agentLlmClient.availableFor('tavern') !== true) break;
+        if (groupOverrides('npcExp').connection !== 'custom' && agentLlmClient.availableFor('tavern') !== true) break;
         const continuation = captureAgentContinuation();
         const recordVersion = JSON.stringify(agentNpcLedger.get(name));
         try {
@@ -3525,7 +3478,7 @@ async function runAutoExpCondense(names = []) {
                     ? currentSettings().npc.expCondensePrompt.trim() : EXP_CONDENSE_PROMPT,
                 user: buildExpCondenseUser({ name: group.name, summary: agentNpcLedger.get(name)?.identity ?? '', entries: group.entries }),
                 jsonSchema: { type: 'object', properties: { 经历: { type: 'array' } }, required: ['经历'] },
-                overrides: npcLedgerOverrides(settings, { temperature: 0.2, maxTokens: 1600 }, 'npcExp'),
+                overrides: groupOverrides('npcExp'),
             });
             if (!continuation.current()) return;
             const parsed = parseExpCondenseReply(raw);
@@ -3659,7 +3612,7 @@ async function runNpcGossip(panel) {
             system: GOSSIP_PROMPT,
             user: buildGossipUser({ rumors, targets, day: worldDay() }),
             jsonSchema: NPC_RECORD_JSON_SCHEMA,
-            overrides: npcLedgerOverrides(settings, { temperature: 0.4, maxTokens: 1200 }, 'npcLedger'),
+            overrides: groupOverrides('npcLedger'),
         });
         if (!continuation.current()) return { status: 'stale' };
         let parsed = parseNpcRecordReply(raw);
@@ -3669,7 +3622,7 @@ async function runNpcGossip(panel) {
                 system: GOSSIP_PROMPT + NPC_RECORD_RETRY_SYSTEM_NOTE,
                 user: buildRecordRetryUser({ user: buildGossipUser({ rumors, targets, day: worldDay() }), raw, reason: parsed.reason }),
                 jsonSchema: NPC_RECORD_JSON_SCHEMA,
-                overrides: npcLedgerOverrides(settings, { temperature: 0.4, maxTokens: 1200 }, 'npcLedger'),
+                overrides: groupOverrides('npcLedger'),
             });
             if (!continuation.current()) return { status: 'stale' };
             const retryParsed = parseNpcRecordReply(retryRaw);
@@ -3780,7 +3733,7 @@ async function runNpcConsistencyCheck({ source = 'manual' } = {}) {
             system: CONSISTENCY_PROMPT,
             user: buildConsistencyUser({ profiles: pool.map(record => ({ record })), floors, day: worldDay() }),
             jsonSchema: { type: 'object', properties: { 检查: { type: 'array' } }, required: ['检查'] },
-            overrides: npcLedgerOverrides(settings, { temperature: 0.2, maxTokens: 1200 }, 'npcLedger'),
+            overrides: groupOverrides('npcLedger'),
         });
         if (!continuation.current()) return { status: 'stale' };
         const parsed = parseConsistencyReply(raw);
@@ -3925,7 +3878,7 @@ async function runNpcLedgerRecord({ source = 'auto' } = {}) {
             system: settings.prompt,
             user: recordUser,
             jsonSchema: NPC_RECORD_JSON_SCHEMA,
-            overrides: npcLedgerOverrides(settings),
+            overrides: groupOverrides('npcLedger'),
         });
         if (!continuation.current()) return { status: 'stale' };
         let parsed = parseNpcRecordReply(raw);
@@ -3938,7 +3891,7 @@ async function runNpcLedgerRecord({ source = 'auto' } = {}) {
                 system: settings.prompt + NPC_RECORD_RETRY_SYSTEM_NOTE,
                 user: buildRecordRetryUser({ user: recordUser, raw, reason: parsed.reason }),
                 jsonSchema: NPC_RECORD_JSON_SCHEMA,
-                overrides: npcLedgerOverrides(settings),
+                overrides: groupOverrides('npcLedger'),
             });
             if (!continuation.current()) return { status: 'stale' };
             const retryParsed = parseNpcRecordReply(retryRaw);
@@ -5086,7 +5039,7 @@ async function runExpCondense(panel, name) {
     const group = agentNpcLedger.exps().find(item => item.name === who);
     if (!group || !group.entries.length) { setNpcLedgerStatus('这个人还没有经历可精简。'); return; }
     const settings = npcLedgerSettings();
-    const overrides = npcLedgerOverrides(settings, { temperature: 0.2, maxTokens: 1600 }, 'npcExp');
+    const overrides = groupOverrides('npcExp');
     if (overrides.connection !== 'custom' && agentLlmClient.availableFor('tavern') !== true) {
         setNpcLedgerStatus('还没配好模型连接：先在“模型设置”页选好连接，精简才能跑。');
         return;
@@ -7271,7 +7224,7 @@ function setMemoryConsolidateStatus(message) {
  * 小记忆 → 大记忆的自动总结。决定（合并/独立）落账后调用，面板按钮可手动触发：
  * 开着（阈值>0）且小记忆攒够阈值时，把这批小记忆整体交给模型提炼成一条大记忆，
  * 原条目退役（转化，不是复制）。失败只记状态与流水，本轮已落账的记忆不受影响。
- * 连接沿用纳戒与记忆共用的那套决定连接（memory.decideMode/decideModel…）。
+ * 连接沿用记忆总结自己的方案绑定（memory.consolidateApiPreset），没绑＝跟随酒馆。
  */
 async function runMemoryConsolidation({ source = 'auto' } = {}) {
     const settings = memorySettings();

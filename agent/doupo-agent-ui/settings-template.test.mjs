@@ -132,7 +132,8 @@ assert.match(entry, /data-settle-follow-default/, '自定义提示词必须能�
 assert.match(entry, /data-settle-prompt-warning/, '保留旧提示词时必须提示格式兼容边界');
 assert.match(entry, /writeSettleAdjudicationForPrompt\(\{ force: true, preview: true \}\)/, '手动按钮只预览，不占用正文注入通道');
 assert.match(entry, /presetOverrides\('world'\) \?\? \{ connection: 'tavern' \}/, '世界决定没绑方案时应回落跟随酒馆');
-assert.match(entry, /presetOverrides\('npcCold'\) \?\? \{ connection: 'tavern' \}/, '冷藏推进员没绑方案时应回落跟随酒馆');
+assert.match(entry, /function groupOverrides\(group\) \{\n\s+return presetOverrides\(group\) \?\? \{ connection: 'tavern' \};\n\}/, 'v1.39：各功能统一走 groupOverrides（只读方案，没绑＝跟随酒馆）');
+assert.match(entry, /groupOverrides\('npcCold'\)/, '冷藏推进员没绑方案时应回落跟随酒馆');
 assert.match(entry, /return presetOverrides\('facts'\);/, '原著选条没绑方案时应回落跟随酒馆');
 assert.match(entry, /function impactPlanFromPreset/, '缺少影响方案→计划转换');
 // 方案卡上的“拉取模型”：按钮、取值函数、点击接线三者一个不能少（这是全扩展唯一的拉模型入口；

@@ -50,22 +50,14 @@ const DEFAULT_SETTINGS = Object.freeze({
         settleApiPreset: '',
     }),
     settle: Object.freeze({
-        // 行动结算的分类判定（丹药/修炼/伤害/通用）独立调用用的连接与参数。
-        mode: 'tavern', // 'tavern' = 跟随酒馆当前设置；'custom' = 用下面这套自定义连接
-        baseUrl: '', // 自定义接口地址（选 custom 才用得上；留空沿用“模型与连接”页）
-        apiKey: '', // 自定义接口密钥（留空沿用“模型与连接”页）
-        provider: '', // 'openai' / 'anthropic'（留空按接口地址判断）
-        model: '', // 自定义模型名（选 custom 才用得上；留空沿用全局模型名）
-        temperature: 0.2, // 判定要稳；0 = 不指定，沿用酒馆/全局
-        maxTokens: 0, // 0 = 不指定
-        topP: 0, // 0 = 不指定
-        presencePenalty: 0, // 0 = 不指定
-        frequencyPenalty: 0, // 0 = 不指定
+        // v1.39（用户口径「死值全删、一切读方案」）：这一组原来手填的 mode/baseUrl/apiKey/provider/model
+        // 与 temperature/maxTokens/topP/presencePenalty/frequencyPenalty 全部删除。
+        // 连接与采样参数只认 API设置方案（settle.apiPreset / settle.resultApiPreset），没绑＝跟随酒馆。
         // 各类别的提示词覆盖存 settle.prompt.<类别id>（嵌套对象），留空用内置默认。
         prompt: Object.freeze({}),
         // 玩家自定义判定：[{ id, name, prompt }]，页面"＋"按钮添加；只走提示词判定，脚本不做类别内复核。
         customCategories: Object.freeze([]),
-        // API设置方案绑定：填了方案 id 就整套走方案，下面的手动字段全部让位；空 = 手动配置（老行为）。
+        // API设置方案绑定：填了方案 id 就整套走方案；空 = 跟随酒馆主连接。
         apiPreset: '',
         // 行动结算·最终判定：生成前直判本轮行动结果并注入正文提示词（开关 + 独立方案绑定 + 提示词覆盖）。
         resultEnabled: true, // 关掉就不判定也不注入；总开关 enableActionResolution 关了同样整路跳过
@@ -76,22 +68,15 @@ const DEFAULT_SETTINGS = Object.freeze({
         diceEnabled: true,
     }),
     llm: Object.freeze({
-        // API设置方案绑定：非空时正文/默认调用整套用方案（连接+参数+附加参数），手动字段让位。
+        // API设置方案绑定：非空时正文/默认调用整套用方案（连接+参数+附加参数）。
         apiPreset: '',
-        provider: 'openai-compatible',
-        baseUrl: '',
-        apiKey: '',
-        model: '',
-        temperature: 0.7,
-        maxTokens: 2048,
+        // v1.39：手填连接字段（provider/baseUrl/apiKey/model）与全局采样字段（temperature/maxTokens/
+        // topP/presencePenalty/frequencyPenalty）已删——设置页从来没有这些输入框，读它们只会让
+        // 用户改了方案却不见效。连接与采样一律走方案，没绑就跟随酒馆。
         // 超时上限：新版 UI 按「秒」填（llm.timeoutSec，1~600；null＝没填，让毫秒版兜底）；
         // 这个毫秒字段只作老设置兼容，两者都空 = 默认 60 秒。
         timeoutSec: null,
         timeoutMs: 60000,
-        // 采样参数：0 = 不指定，沿用接口自己的设置；只对自定义接口生效。
-        topP: 0,
-        presencePenalty: 0,
-        frequencyPenalty: 0,
         useSillyTavernConnection: true,
         // 空回重试：接口通但没内容时自动再问几次；0 = 不重试。间隔单位是秒，
         // 站点有 RPM 限制就调大（总控页"模型调用体检"卡里改）。
@@ -99,9 +84,6 @@ const DEFAULT_SETTINGS = Object.freeze({
         emptyRetryWait: 0.6,
         // 'tavern' = 直接用酒馆当前 API；'custom' = 走下面的独立接口。
         mode: 'tavern',
-        // 全局统管：开着的期间，扩展发起的每一次模型调用都走这套全局自定义连接，
-        // 各功能页里选的"跟随酒馆 / 自定义"连同各自填的地址模型都暂时让位。
-        governAll: false,
     }),
     ui: Object.freeze({
         compact: false,
@@ -132,18 +114,8 @@ const DEFAULT_SETTINGS = Object.freeze({
         // 扫描到过的世界书名称：刷新后下拉框仍能直接选，不用再扫一遍。
         worldbookOptions: Object.freeze([]),
         entries: Object.freeze([]),
-        // 原著选条（含卷外点选）用的连接：跟随酒馆 / 自定义接口。留空参数沿用全局。
-        mode: 'tavern',
-        baseUrl: '',
-        apiKey: '',
-        provider: '',
-        model: '',
-        // 选条/卷外点选自己的采样参数；0 = 不指定，沿用酒馆或全局。
-        temperature: 0,
-        maxTokens: 0,
-        topP: 0,
-        presencePenalty: 0,
-        frequencyPenalty: 0,
+        // 原著选条（含卷外点选）用的连接：v1.39 起手填 mode/baseUrl/apiKey/provider/model 与
+        // temperature/maxTokens/topP/presencePenalty/frequencyPenalty 全删，只认 API设置方案。
         // API设置方案绑定：非空时选条/卷外点选整套走方案。
         apiPreset: '',
     }),
@@ -188,16 +160,9 @@ const DEFAULT_SETTINGS = Object.freeze({
         // LLM 决定：独立决定调用，读聊天记录+世界书+台账，输出严格 JSON 由脚本执行。
         decideEnabled: true,
         decideAuto: true, // 每轮生成后自动决定；关闭则只认正文里的指令块
-        decideMode: 'tavern', // 'tavern' = 跟随酒馆当前设置；'custom' = 用下面这套自定义连接
-        decideBaseUrl: '', // 自定义接口地址（选 custom 才用得上；留空沿用“模型与连接”页）
-        decideApiKey: '', // 自定义接口密钥（留空沿用“模型与连接”页）
-        decideProvider: '', // 'openai' / 'anthropic'（留空按接口地址判断）
-        decideModel: '', // 独立接口模式生效；酒馆连接沿用当前模型
-        decideTemperature: 0, // 0 = 沿用 LLM 页温度
-        decideMaxTokens: 0, // 0 = 沿用 LLM 页输出上限
-        decideTopP: 0, // 0 = 不指定
-        decidePresencePenalty: 0, // 0 = 不指定
-        decideFrequencyPenalty: 0, // 0 = 不指定
+        // v1.39：decideMode/decideBaseUrl/decideApiKey/decideProvider/decideModel 与
+        // decideTemperature/decideMaxTokens/decideTopP/decidePresencePenalty/decideFrequencyPenalty 全删，
+        // 连接与采样只认 decideApiPreset。
         decideMaxFloors: 0, // 喂给决定模型的最近楼层数（0 = 跟随全局读楼默认，即角色正则）
         decidePrompt: '', // 决定提示词，留空用内置默认
         decideApiPreset: '', // API设置方案绑定：非空时世界决定整套走方案
@@ -214,16 +179,9 @@ const DEFAULT_SETTINGS = Object.freeze({
         ledgerFloors: 0, // 记录员看最近几楼（0 = 跟随全局读楼默认，即角色正则）
         ledgerMaxFull: 0, // 全字段最多写几个人，0/留空 = 不限制（默认口径）
         ledgerMaxBrief: 0, // 一行简档最多几个人，0/留空 = 不限制（默认口径）
-        ledgerMode: 'tavern', // 'tavern' = 跟随酒馆当前设置；'custom' = 用下面这套自定义连接
-        ledgerBaseUrl: '', // 自定义接口地址（选 custom 才用得上；留空沿用“模型与连接”页）
-        ledgerApiKey: '', // 自定义接口密钥（留空沿用“模型与连接”页）
-        ledgerProvider: '', // 'openai' / 'anthropic'（留空按接口地址判断）
-        ledgerModel: '', // 记录员模型名，留空沿用“模型与连接”页
-        ledgerTemperature: 0.3, // 记账要稳；0 = 不显式指定，沿用接口默认
-        ledgerMaxTokens: 1600, // 0 = 沿用“模型与连接”页的上限
-        ledgerTopP: 0, // 0 = 不指定
-        ledgerPresencePenalty: 0, // 0 = 不指定
-        ledgerFrequencyPenalty: 0, // 0 = 不指定
+        // v1.39：ledgerMode/ledgerBaseUrl/ledgerApiKey/ledgerProvider/ledgerModel 与
+        // ledgerTemperature/ledgerMaxTokens/ledgerTopP/ledgerPresencePenalty/ledgerFrequencyPenalty 全删，
+        // 记录员的连接与采样只认 ledgerApiPreset（档案抄录 extractApiPreset、经历精简 expApiPreset 各一套）。
         ledgerPrompt: '', // 记录员提示词覆盖，留空用内置默认
         ledgerApiPreset: '', // API设置方案绑定：非空时记录员整套走方案
         extractApiPreset: '', // API设置方案绑定：非空时档案抄录整套走方案
@@ -233,16 +191,8 @@ const DEFAULT_SETTINGS = Object.freeze({
         // 人物关系网二跳注入（进阶版）：生成前把在场人物的一跳/二跳关系链拼进提示词。
         relationsInject: true,
         // 冷藏推进台：用户点扫描后才运行；只跟随正文世界日，不自动推进。
-        coldMode: 'tavern',
-        coldBaseUrl: '',
-        coldApiKey: '',
-        coldProvider: '',
-        coldModel: '',
-        coldTemperature: 0.2,
-        coldMaxTokens: 1400,
-        coldTopP: 0,
-        coldPresencePenalty: 0,
-        coldFrequencyPenalty: 0,
+        // v1.39：coldMode/coldBaseUrl/coldApiKey/coldProvider/coldModel 与 coldTemperature/coldMaxTokens/
+        // coldTopP/coldPresencePenalty/coldFrequencyPenalty 全删，只认 coldApiPreset。
         coldPrompt: '',
         coldApiPreset: '', // API设置方案绑定：非空时冷藏推进员整套走方案
         // 经历精简提示词覆盖，留空用内置默认。
@@ -307,17 +257,9 @@ const DEFAULT_SETTINGS = Object.freeze({
             apiKey: '', // 向量接口密钥（本地服务可留空）
             model: '', // 向量模型名
         }),
-        // 决定连接与参数：纳戒决定、记忆决定、合并决定、记忆总结共用这一套（模型设置页一张卡）。
-        decideMode: 'tavern', // 'tavern' = 跟随酒馆当前设置；'custom' = 用下面这套自定义连接
-        decideBaseUrl: '', // 自定义接口地址（选 custom 才用得上；留空沿用"模型与连接"页）
-        decideApiKey: '', // 自定义接口密钥（选 custom 才用得上；留空沿用"模型与连接"页）
-        decideProvider: '', // 'openai' / 'anthropic'（留空按接口地址判断）
-        decideModel: '', // 决定模型名，留空沿用"模型与连接"页
-        decideTemperature: 0, // 0 = 沿用 LLM 页温度
-        decideMaxTokens: 0, // 0 = 沿用 LLM 页输出上限
-        decideTopP: 0, // 0 = 不指定
-        decidePresencePenalty: 0, // 0 = 不指定
-        decideFrequencyPenalty: 0, // 0 = 不指定
+        // 决定连接与参数：v1.39 起 decideMode/decideBaseUrl/decideApiKey/decideProvider/decideModel 与
+        // decideTemperature/decideMaxTokens/decideTopP/decidePresencePenalty/decideFrequencyPenalty 全删，
+        // 连接与采样只认 decideApiPreset（召回 recallApiPreset、总结 consolidateApiPreset 各一套）。
         decideMaxFloors: 0, // 喂给决定/召回模型的最近楼层数（0 = 跟随全局读楼默认，即角色正则）
         decidePrompt: '', // 决定提示词，留空用内置默认
         guide: '', // 降级模式（关自动决定）随现状注入的指令指南，留空用内置默认
@@ -342,33 +284,14 @@ const DEFAULT_SETTINGS = Object.freeze({
         injectSmart: true, // 注入前先让模型挑“这一幕用得上”的影响；关掉则脚本按分量/日期直接挑
         injectMaxLines: 0, // 注入条数上限，0/留空 = 不限制（默认口径）
         injectFloors: 0, // 判定官判“这一轮撞没撞上因”时看最近几楼（含玩家这句话；0 = 跟随全局读楼默认，即角色正则）
-        injectModel: '', // 挑选员模型名；mode 选 custom 才用得上
-        injectMode: 'tavern', // 'tavern' = 跟随酒馆当前设置；'custom' = 用下面这套自定义连接
-        injectBaseUrl: '', // 自定义接口地址（选 custom 才用得上；留空沿用“模型与连接”页）
-        injectApiKey: '', // 自定义接口密钥（留空沿用“模型与连接”页）
-        injectProvider: '', // 'openai' / 'anthropic'（留空按接口地址判断）
-        // 'shared' = 记录员与判定官共用一个模型；'split' = 各配各的
-        modelMode: 'shared',
-        decideMode: 'tavern', // 记录员的连接：跟随酒馆 / 自定义
+        // v1.39：injectModel/injectMode/injectBaseUrl/injectApiKey/injectProvider/modelMode/decideMode/
+        // decideModel/decideBaseUrl/decideApiKey/decideProvider 与 inject/decide 的 temperature/maxTokens/
+        // topP/两个惩罚项全删，连接与采样只认 decideApiPreset / injectApiPreset。
         maxRecords: 0, // 账本上限，0 = 不限；注入只挑几条，不需要为了正文缩库
         decideEnabled: true, // 是否启用“世界记录员”
         decideAuto: true, // 生成结束后自动记录
         decideEvery: 1, // 每几轮生成记录一次：1 = 每轮，3 = 每三轮
         decideMaxFloors: 0, // 喂给记录员的最近楼层数（0 = 跟随全局读楼默认，即角色正则）
-        decideModel: '', // 记录员模型名；decideMode 选 custom 才用得上，留空沿用全局模型名
-        decideBaseUrl: '', // 自定义接口地址（选 custom 才用得上；留空沿用“模型与连接”页）
-        decideApiKey: '', // 自定义接口密钥（留空沿用“模型与连接”页）
-        decideProvider: '', // 'openai' / 'anthropic'（留空按接口地址判断）
-        injectTemperature: 0.2, // 判定官温度；0 = 不显式指定
-        injectMaxTokens: 500, // 判定官输出上限；0 = 不显式指定
-        injectTopP: 0, // 0 = 不显式指定
-        injectPresencePenalty: 0, // 0 = 不显式指定
-        injectFrequencyPenalty: 0, // 0 = 不显式指定
-        decideTemperature: 0, // 0 = 不显式指定
-        decideMaxTokens: 0, // 0 = 不显式指定
-        decideTopP: 0, // 0 = 不显式指定
-        decidePresencePenalty: 0, // 0 = 不显式指定
-        decideFrequencyPenalty: 0, // 0 = 不显式指定
         prompt: '', // 记录员提示词，留空用内置默认
         injectPrompt: '', // 判定官提示词，留空用内置默认
         decideApiPreset: '', // API设置方案绑定：非空时记录员整套走方案
@@ -389,7 +312,7 @@ const DEFAULT_SETTINGS = Object.freeze({
     api: Object.freeze({
         presets: Object.freeze([]),
     }),
-    schemaVersion: 16,
+    schemaVersion: 17,
 });
 
 function clone(value) {
@@ -579,6 +502,39 @@ function mergeSettings(current = {}) {
     // 改成中性名（只改名，id 与绑定不动）。
     for (const preset of merged.api.presets ?? []) {
         if (preset?.name === '人物簿记录员（迁移）') preset.name = '备用线路（迁移）';
+    }
+    // schemaVersion 17：手填连接/采样字段全退役。这些键以前能填能存，但代码早就不读了
+    // （功能一律只认 API设置方案，没绑＝跟随酒馆），留在存档里只会让人以为还能改。
+    // 只删字段，绑定（*ApiPreset）与其余设置一概不动。
+    if (Number(source.schemaVersion ?? 0) < 17) {
+        const RETIRED_SAMPLING = ['temperature', 'maxTokens', 'topP', 'presencePenalty', 'frequencyPenalty'];
+        const RETIRED_CONNECTION = ['mode', 'baseUrl', 'apiKey', 'provider', 'model'];
+        // llm：只清采样与手填连接，保留 apiPreset / timeout* / emptyRetry* / useSillyTavernConnection。
+        for (const key of [...RETIRED_SAMPLING, 'provider', 'baseUrl', 'apiKey', 'model']) delete merged.llm[key];
+        // 两个老总控开关：governAll（全局统管）与 masterTavern（总控跟随酒馆）都已无读取方，
+        // 留着只会让人以为还能开。
+        delete merged.llm.governAll;
+        delete merged.llm.masterTavern;
+        // mode 本身是兜底开关，但没了手填地址/模型，'custom' 永远点不亮（resolveConnection 会返回 null，
+        // 反而把整个扩展判成“未配置”）。所以老档里的 custom 一律归回 tavern＝跟随酒馆。
+        merged.llm.mode = 'tavern';
+        for (const group of ['settle', 'setting']) {
+            for (const key of [...RETIRED_CONNECTION, ...RETIRED_SAMPLING]) delete merged[group]?.[key];
+        }
+        for (const group of ['world', 'memory']) {
+            for (const key of RETIRED_CONNECTION) delete merged[group]?.[`decide${key[0].toUpperCase()}${key.slice(1)}`];
+            for (const key of RETIRED_SAMPLING) delete merged[group]?.[`decide${key[0].toUpperCase()}${key.slice(1)}`];
+        }
+        for (const role of ['ledger', 'cold']) {
+            for (const key of RETIRED_CONNECTION) delete merged.npc?.[`${role}${key[0].toUpperCase()}${key.slice(1)}`];
+            for (const key of RETIRED_SAMPLING) delete merged.npc?.[`${role}${key[0].toUpperCase()}${key.slice(1)}`];
+        }
+        for (const role of ['decide', 'inject']) {
+            for (const key of RETIRED_CONNECTION) delete merged.impact?.[`${role}${key[0].toUpperCase()}${key.slice(1)}`];
+            for (const key of RETIRED_SAMPLING) delete merged.impact?.[`${role}${key[0].toUpperCase()}${key.slice(1)}`];
+        }
+        // impact 里另有 modelMode（“记录员与判定官共用一套”的老开关）。
+        delete merged.impact?.modelMode;
     }
     merged.schemaVersion = DEFAULT_SETTINGS.schemaVersion;
     return merged;
