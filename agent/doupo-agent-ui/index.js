@@ -7828,6 +7828,88 @@ export const doupoAgent = Object.freeze({
         }])),
         /** 总控窗渠道重roll 的 id 表（与 orb-hud 的 MODULE_CHANNELS 对号）。 */
         channels: () => Object.keys(ORB_OVERVIEW_REROLLS),
+        /**
+         * v1.43：原著资料条目浏览。
+         *
+         * 悬浮球和卡内「原著资料」窗原来只有四格统计 + 本轮注入的几条，索引里那 1139 条
+         * 一条都列不出来——用户看到「已索引 1139 条」却翻不到任何条目，只能去扩展设置页找。
+         * 这里把 facts-index 的查询能力原样开出来，0 层就能画自己的浏览列表。
+         *
+         * 四种取法，按 opts 的优先级：关键词 > 分类 > 卷 > 全库。
+         * 只返回渲染要用的字段（uid/name/category/summary/volumes），不吐正文，避免一次搬 1139 条全文。
+         */
+        factsBrowse: (options) => {
+            const opts = options && typeof options === 'object' ? options : {};
+            const limit = Math.max(1, Math.min(400, Number(opts.limit) || 80));
+            const keyword = typeof opts.keyword === 'string' ? opts.keyword.trim() : '';
+            const category = typeof opts.category === 'string' ? opts.category.trim() : '';
+            const wantedVolume = Number(opts.volume);
+            // v1.43：默认按当前卷列，传 all/volume:'all'/volume:0 才列全库。
+            // （原来没有「全库」这条路，于是「浏览全部」永远只看得到当前卷，
+            //   索引 1139 条一个月只能翻到 39 条，跟设置页的条目浏览器对不上。）
+            const wantAll = opts.all === true || opts.volume === 'all' || opts.volume === 0;
+            const volume = Number.isInteger(wantedVolume) && wantedVolume > 0 ? wantedVolume : (wantAll ? null : currentVolumeForWorld());
+            const toItem = entry => ({
+                uid: Number(entry?.uid),
+                name: String(entry?.name ?? ''),
+                category: String(entry?.category ?? ''),
+                summary: String(entry?.summary ?? ''),
+                volumes: Array.isArray(entry?.volumes) ? entry.volumes.slice(0, 4) : [],
+            });
+            const fromCatalogLine = line => {
+                const [uid, cat, name, summary] = String(line ?? '').split('|');
+                return { uid: Number(uid), category: String(cat ?? ''), name: String(name ?? ''), summary: String(summary ?? ''), volumes: volume ? [volume] : [] };
+            };
+            let items = [];
+            let scope = 'all';
+            try {
+                if (keyword) {
+                    scope = 'search';
+                    items = agentFactsIndex.searchByName([keyword], { limit }).map(toItem);
+                } else if (category && category !== 'all') {
+                    scope = 'category';
+                    items = agentFactsIndex.entriesOfCategory(category).slice(0, limit).map(toItem);
+                } else if (volume) {
+                    scope = 'volume';
+                    items = agentFactsIndex.catalog(volume, { limit }).map(fromCatalogLine);
+                } else {
+                    items = agentFactsIndex.fullCatalog({ limit }).map(fromCatalogLine);
+                }
+            } catch {
+                items = [];
+            }
+            let stats = null;
+            try { stats = agentFactsIndex.stats(); } catch { stats = null; }
+            return {
+                ok: true,
+                scope,
+                volume: volume ?? null,
+                keyword,
+                category: category || 'all',
+                total: items.length,
+                items,
+                stats,
+                worldbook: typeof currentSettings().setting?.worldbook === 'string' ? currentSettings().setting.worldbook.trim() : '',
+            };
+        },
+        /** 单条原著条目（给「点条目看详情」用，与 buildOrbItemPopModel 的 fact 分支同源）。 */
+        factsEntry: uid => {
+            try {
+                const entry = agentFactsIndex.get(uid);
+                if (!entry) return null;
+                return {
+                    uid: entry.uid,
+                    name: String(entry.name ?? ''),
+                    category: String(entry.category ?? ''),
+                    content: String(entry.content ?? ''),
+                    summary: String(entry.summary ?? ''),
+                    aliases: Array.isArray(entry.aliases) ? entry.aliases.slice(0, 8) : [],
+                    volumes: Array.isArray(entry.volumes) ? entry.volumes.slice(0, 8) : [],
+                };
+            } catch {
+                return null;
+            }
+        },
         mode: () => apiMode(),
         advanced: () => advancedMode(),
         setting: path => readSettingPath(path),
@@ -8249,6 +8331,8 @@ function handleStatusEvent(event) {
 let orbDragMoved = false;
 let orbResizeBound = false;
 let orbLlmActivityBound = false;
+/** 上一次 syncOrbHud 时胶囊是不是收起的：用来判断「刚展开」，好把滚动位置拉回顶上。 */
+let orbWasCollapsed = true;
 
 /** 把设置里记下的位置贴到球上；没记过（x/y 是 null）就留在 CSS 默认的右侧。 */
 function applyOrbPosition() {
@@ -8740,6 +8824,16 @@ function syncOrbHud() {
     // 收起＝只剩顶上的球；展开＝球帽 + 可见图标 + 底帽，两态都给显式高度，过渡才连得上。
     // 新视觉只换皮不动排版：胶囊与图标的几何跟旧主题同一套，高度公式共用。
     if (capsule) capsule.style.height = orbState.collapsed ? '3rem' : `${visibleIcons.length * 2.9 + 3.7}rem`;
+    /* v1.40：展开态胶囊本身就是滚动容器（CSS `.dai-orb[data-state="expanded"] .dai-orb-capsule
+       { overflow-y: auto }`）。用户在长条里滚过之后直接点别处/Esc 收起，高度虽被压回 3rem、
+       overflow 变回 hidden，但 scrollTop 会原样留着——球是长条的第一个子元素，就这样被滚出
+       48px 的窗口，画面只剩一圈空的胶囊边框（看着像「球心的火没了」），圆环位置命中的又是
+       容器而不是按钮，于是整颗球「点不动」。收起与刚展开时都把滚动位置拉回顶上即可。 */
+    if (capsule) {
+        const justExpanded = orbWasCollapsed && !orbState.collapsed;
+        if (orbState.collapsed || justExpanded) capsule.scrollTop = 0;
+    }
+    orbWasCollapsed = orbState.collapsed;
     orbElement.querySelector('.dai-orb-ball')?.setAttribute('aria-expanded', orbState.collapsed ? 'false' : 'true');
     const panel = orbElement.querySelector('.dai-orb-panel');
     if (!panel) return;
@@ -9036,6 +9130,8 @@ const ORB_OVERVIEW_REROLLS = Object.freeze({
 
 /** 渠道标记上的重roll 圆圈箭头：一键重跑该渠道的模型调用。忙碌态由标记的 running 态数据驱动
  *  （总控窗会被调用活动高频重画，按钮本地状态守不住），在途时禁用并让箭头自转。 */
+const orbRerollInflight = new Set();
+
 function buildOrbMarkReroll(reroll) {
     if (!reroll || typeof reroll.id !== 'string') return null;
     const run = ORB_OVERVIEW_REROLLS[reroll.id];
@@ -9045,16 +9141,41 @@ function buildOrbMarkReroll(reroll) {
     button.title = `${reroll.hint ?? '重roll'}：对最近一楼重跑这一路调用`;
     button.setAttribute('aria-label', reroll.hint ?? '重roll');
     button.innerHTML = daiIcon('reroll');
-    if (reroll.busy) {
+    /* v1.41：在途记录放在模块级集合里。总控窗会被 agentLlmClient.onActivity 高频重画，
+     * 每次重画都重建按钮，只加在按钮身上的 is-busy 会被新一轮数据冲掉——看起来就「转一下
+     * 立刻停」，实际这一路还在跑。所以重画时也要能从集合里认出「这一路还在飞」。
+     * 用 typeof 兜底：单测把本函数掏出来在干净上下文里跑，模块级集合不在作用域内。 */
+    const inflight = typeof orbRerollInflight === 'undefined' ? new Set() : orbRerollInflight;
+    if (reroll.busy || inflight.has(reroll.id)) {
         button.disabled = true;
         button.classList.add('is-busy');
     }
     button.addEventListener('click', () => {
         if (button.disabled) return;
         button.disabled = true;
+        button.classList.add('is-busy');
+        inflight.add(reroll.id);
+        const startedAt = Date.now();
         void (async () => {
             try { await run(); } catch (error) { console.warn('[doupo-agent] 总控重roll失败：', error?.message ?? error); }
-            finally { syncOrbHud(); }
+            finally {
+                /* v1.41：这一路如果几十毫秒就回来了（没连上模型、直接报错、结果命中缓存），
+                 * 转一下就停，用户根本看不出「刚才点过」。最少让它转满 700ms 再收：
+                 * 先把数据刷新掉（此时 inflight 还在，重画出来的按钮照样是转的），
+                 * 到点再摘掉在途记录并重画一次。没有 setTimeout 的环境（单测沙箱）直接收。 */
+                const left = 700 - (Date.now() - startedAt);
+                if (left > 0 && typeof setTimeout === 'function') {
+                    syncOrbHud();
+                    setTimeout(() => {
+                        inflight.delete(reroll.id);
+                        syncOrbHud();
+                    }, left);
+                    return;
+                }
+                inflight.delete(reroll.id);
+                button.classList.remove('is-busy');
+                syncOrbHud();
+            }
         })();
     });
     return button;
@@ -9991,6 +10112,8 @@ function disposeOrbHud() {
     orbItemPopElement = undefined;
     orbItemPopRef = null;
     orbState = createOrbState();
+    // v1.40：球重挂之后一律按「收起」重新计时，下一次展开触发回顶。
+    orbWasCollapsed = true;
 }
 
 /* —— 新视觉四主题（青莲墨韵 / 玄铁夜行 / 骨灵寒霜 / 丹塔朱砂）——

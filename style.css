@@ -1033,7 +1033,10 @@ svg.dai-svg { width: 1em; height: 1em; flex: none; display: inline-block; vertic
 .dai-orb-mark-reroll .dai-svg { width: 0.78rem; height: 0.78rem; }
 .dai-orb-mark-reroll:hover:not(:disabled) { color: var(--dai-text); border-color: var(--dai-accent); background: var(--dai-tint); transform: rotate(45deg); }
 .dai-orb-mark-reroll:disabled { opacity: 0.5; cursor: progress; }
-.dai-orb-mark-reroll.is-busy .dai-svg { opacity: 0.55; }
+/* v1.41：忙碌态箭头自转。c29b53f 加四主题时把 dai-orb-spin 整条删了、改成只压透明度，
+ * 于是点重roll 只剩「变淡」，看不出在跑。这里把关键帧与自转恢复回来。 */
+.dai-orb-mark-reroll.is-busy .dai-svg { opacity: 0.55; animation: dai-orb-spin 0.8s linear infinite; }
+@keyframes dai-orb-spin { to { transform: rotate(360deg); } }
 .dai-orb-mark.is-running { color: var(--dai-accent); font-weight: 400; }
 /* 进阶版的轻量视觉区分：总控窗标题旁一枚「进阶」徽章；信息窗描边换强调色并加外光环，
  * 球体光晕略强——主题配色不动，完整版/简略版无这些样式。 */
