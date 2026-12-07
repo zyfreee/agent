@@ -63,9 +63,12 @@ const DEFAULT_SETTINGS = Object.freeze({
         resultEnabled: true, // 关掉就不判定也不注入；总开关 enableActionResolution 关了同样整路跳过
         resultApiPreset: '', // API设置方案绑定：非空时最终判定整套走方案；空＝跟随酒馆主连接
         resultPrompt: '', // 判定提示词覆盖，留空用内置默认
-        // 难度+骰子裁定（进阶版）：模型报风险档位与修正，脚本掷 d20 对难度判成败，只降不升；
+        // 难度+骰子裁定（进阶版）：模型报风险档位与修正，脚本掷 d20 对难度判成败（可降可升一档）；
         // 波折轮再掷变数 Oracle。关掉＝旧契约行为（不掷骰、无变数、无结构化保底代价）。
         diceEnabled: true,
+        // 判定强度四档（v1.47，用户 m13556）：easy 只推进不考核 / normal 只查合理性 /
+        // hard 结构数值全查 / hell 再加严。见 settle/settle-tier.js。
+        tier: 'normal',
     }),
     llm: Object.freeze({
         // API设置方案绑定：非空时正文/默认调用整套用方案（连接+参数+附加参数）。

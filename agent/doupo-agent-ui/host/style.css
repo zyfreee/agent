@@ -944,6 +944,50 @@ svg.dai-svg { width: 1em; height: 1em; flex: none; display: inline-block; vertic
 .dai-orb-panel-close:hover { color: var(--dai-text); background: var(--dai-field-hover); }
 .dai-orb-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.32rem; margin-bottom: 0.5rem; }
 .dai-orb-switch { display: inline-flex; align-items: center; gap: 0.35rem; margin-right: 0.1rem; cursor: pointer; font-size: var(--dai-fs-xs); color: var(--dai-text); }
+/* v1.48（用户 m14356）：球面板里的下拉档位（判定强度四档）。
+   跟开关同一行、同一字号，宽度按内容走，不抢行；球面板只有 20rem 宽，选项里只放档名。 */
+.dai-orb-select { position: relative; display: inline-flex; align-items: center; gap: 0.3rem; margin-right: 0.1rem; font-size: var(--dai-fs-xs); color: var(--dai-text); }
+.dai-orb-select-label { flex: none; color: var(--dai-muted); letter-spacing: 0.02em; }
+/* 原生下拉箭头在各主题的深色皮上常常看不见，这里一律自绘一个小三角，四主题都稳。 */
+/* 酒馆本体在页面里内联了一段 `select { border-style: none !important; border-width: medium !important }`，
+   把这里写的 1px 边框整条清零（真机枚举得到 computed `0px none`）。因为那条也是 !important，
+   同权时后加载的表胜出，扩展表在它之后，所以这里也加 !important 才能把边框拿回来。 */
+.dai-orb-select select { flex: none; min-width: 5rem; max-width: 7.6rem; appearance: none; -webkit-appearance: none; padding: 0.05rem 1.1rem 0.05rem 0.35rem; border: 1px solid var(--dai-border) !important; border-radius: var(--dai-radius-field, 4px) !important; color: var(--dai-accent); background: var(--dai-surface); font: inherit; font-size: var(--dai-fs-xs); line-height: 1.5; cursor: pointer; }
+.dai-orb-select::after { content: ''; position: absolute; right: 0.42rem; top: 50%; width: 0; height: 0; margin-top: -0.1rem; border-left: 0.2rem solid transparent; border-right: 0.2rem solid transparent; border-top: 0.26rem solid var(--dai-accent); pointer-events: none; }
+.dai-orb-select select:focus-visible { outline: 2px solid var(--dai-accent); outline-offset: 1px; }
+/* v1.49（用户 m14884）：酒馆全局 `public/style.css:3063-3077` 有 `select option { background: var(--white50a) }`
+   与 `select option:not(:checked) { background: var(--black70a); color: var(--white70a) }`。
+   我们这条 `.dai-orb-select select option` 跟它同权（0,1,2），酒馆表在前、扩展表在后但选择器权重打平不算先后，
+   结果展开的下拉列表整片刷成黑底 → 用户看到的「难度档位选择太黑」。这里把选中/未选中/悬停/禁用全用 !important 压回去。 */
+.dai-orb-select select option,
+.dai-orb-select select option:checked,
+.dai-orb-select select option:not(:checked),
+.dai-orb-select select option:hover,
+.dai-orb-select select option:focus,
+.dai-orb option,
+.dai-orb option:checked,
+.dai-orb option:not(:checked),
+.dai-settings-panel option,
+.dai-settings-panel option:checked,
+.dai-settings-panel option:not(:checked),
+.dai-root option,
+.dai-root option:checked,
+.dai-root option:not(:checked) {
+    background-color: var(--dai-surface) !important;
+    color: var(--dai-text) !important;
+}
+/* 当前选中项在列表里给一点淡朱砂底 + 主色字，看得出「现在选的是哪档」。 */
+.dai-orb-select select option:checked,
+.dai-orb option:checked,
+.dai-settings-panel option:checked,
+.dai-root option:checked {
+    background-color: var(--dai-tint) !important;
+    color: var(--dai-accent-hi) !important;
+}
+.dai-orb-select select option[disabled],
+.dai-orb option[disabled],
+.dai-settings-panel option[disabled],
+.dai-root option[disabled] { color: var(--dai-muted) !important; }
 .dai-orb-action { flex: none; width: fit-content; padding: 0.1rem 0.45rem; border: 1px solid var(--dai-border); border-radius: 999px; color: var(--dai-accent); background: transparent; cursor: pointer; font: inherit; font-size: var(--dai-fs-xs); line-height: 1.5; letter-spacing: 0.02em; transition: color 0.12s ease, border-color 0.12s ease, background 0.12s ease; }
 .dai-orb-action:hover:not(:disabled) { color: var(--dai-text); border-color: var(--dai-accent); background: var(--dai-tint); }
 .dai-orb-action:disabled { opacity: 0.55; cursor: progress; }
@@ -1242,8 +1286,8 @@ svg.dai-svg { width: 1em; height: 1em; flex: none; display: inline-block; vertic
    不按渲染时刻算深度——酒馆出新楼不重渲染旧楼，按位置算新楼追加/删楼都自动重算，永不漂移。
    要改保留楼数：改下面两处 -n+4 的 4，并同步 host/display-regex.js 的 VEIL_VISIBLE_FLOORS（提示词窗口与功能喂料跟随都按这个窗口推断）。
    要看全史：正则面板关掉「斗破Agent · 旧楼层隐去」再重进聊天即可，存档一字不动。 */
-#chat > .mes:has(.dpz-floor-veil):not(:nth-last-child(-n+4)),
-#chat > .mes:has(.custom-dpz-floor-veil):not(:nth-last-child(-n+4)) {
+#chat > .mes:has(.dpz-floor-veil):not(:nth-last-child(-n+4)):not([mesid="0"]):not([data-dpc-ui-floor="1"]),
+#chat > .mes:has(.custom-dpz-floor-veil):not(:nth-last-child(-n+4)):not([mesid="0"]):not([data-dpc-ui-floor="1"]) {
     display: none;
 }
 
@@ -1913,6 +1957,12 @@ button.dai-body-slot__name:hover { text-decoration: underline; }
     transform: translateX(18px);
     background: var(--accent-primary);
 }
+/* 上面第 445-448 行把球/面板里勾选框的 ::after 一律 content:none，那是给「方框 + 图标勾」那套皮用的；
+   但 dpx 皮的小开关本身就是靠 ::after 画滑块的，被压掉之后球面板上的「启用」只剩一个空框（看着像坏了）。
+   这里只在 dpx 皮 + 开关这一处把滑块放回来，方框那套不受影响。 */
+.dai-orb.dpx .dai-orb-switch input[type="checkbox"]::after,
+.dai-settings-panel.dpx .dai-feature-toggle input[type="checkbox"]::after,
+.dai-settings-panel.dpx .dai-setting-toggle input[type="checkbox"]::after { content: "" !important; display: block !important; }
 
 /* ---- 文本输入（载体适配⑥：参考稿未给样式，按其表面语言补齐） ---- */
 :is(.dai-settings-panel, .dai-root, .dai-orb).dpx :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea) {
@@ -2157,3 +2207,179 @@ button.dai-body-slot__name:hover { text-decoration: underline; }
 .dai-capability-details { display: block; margin-top: 2px; color: var(--dai-muted); font-size: var(--dai-fs-xs); }
 .dai-capability-degraded, .dai-capability-unknown { border-left-color: var(--dai-warn, #a33c2f); }
 @keyframes dai-capability-fade { 0%, 82% { opacity: 1; } 100% { opacity: 0; visibility: hidden; } }
+
+/* ============================================================
+ * 舆图（插件侧 · 悬浮球第 15 个信息窗）
+ * 与 0 层大前端那一份同源同貌，但配色走 --dai-* token，
+ * 在酒馆原生宿主里也能自己成一张图。
+ * ============================================================ */
+/* 字族在这里就地补一份：插件主题只给了衬线标题字，正文/等宽两族没有全局 token。 */
+#daiMapOverlay {
+    --dai-font-body: "Noto Sans SC", "Source Han Sans SC", "思源黑体", "Microsoft YaHei", system-ui, sans-serif;
+    --dai-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    position: fixed;
+    inset: 0;
+    z-index: 2147482000;
+    display: none;
+    background: var(--dai-bg);
+    color: var(--dai-text);
+    font-family: var(--dai-font-body);
+}
+#daiMapOverlay.on { display: block; }
+#daiMapOverlay::before {
+    content: "";
+    position: absolute; inset: 0; pointer-events: none; z-index: 0;
+    background:
+        radial-gradient(ellipse at 22% 14%, color-mix(in srgb, var(--dai-surface) 60%, transparent), transparent 62%),
+        radial-gradient(ellipse at 88% 92%, color-mix(in srgb, var(--dai-accent) 6%, transparent), transparent 64%),
+        repeating-linear-gradient(0deg, color-mix(in srgb, var(--dai-text) 2.4%, transparent) 0 1px, transparent 1px 3px);
+}
+#daiMapOverlay .dai-map-stage { position: absolute; inset: 0; z-index: 1; }
+#daiMapOverlay svg.dai-map-svg { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+#daiMapOverlay .dai-map-land-halo { fill: none; stroke: var(--dai-border); stroke-width: 15; stroke-opacity: 0.22; stroke-linejoin: round; }
+#daiMapOverlay .dai-map-land { fill: none; stroke: var(--dai-text); stroke-width: 2.1; stroke-opacity: 0.34; stroke-linejoin: round; }
+#daiMapOverlay .dai-map-grid line { stroke: var(--dai-text); stroke-opacity: 0.05; stroke-width: 1.1; }
+#daiMapOverlay .dai-map-rg-main { stroke: var(--dai-text); stroke-width: 1.9; stroke-opacity: 0.3; stroke-linejoin: round; }
+#daiMapOverlay .dai-map-rg-sub { stroke: var(--dai-text); stroke-width: 1.1; stroke-opacity: 0.19; stroke-linejoin: round; }
+#daiMapOverlay .dai-map-rg-main.hot { stroke-opacity: 0.56; stroke-width: 2.4; }
+#daiMapOverlay .dai-map-rg-sub.hot { stroke-opacity: 0.42; stroke-width: 1.5; }
+#daiMapOverlay[data-z="far"] .dai-map-rg-sub { display: none; }
+#daiMapOverlay.has-focus .dai-map-rg-main:not(.is-focus) { fill-opacity: 0.16 !important; stroke-opacity: 0.08; }
+#daiMapOverlay.has-focus .dai-map-rg-sub { fill-opacity: 0.14 !important; stroke-opacity: 0.06; }
+#daiMapOverlay.has-focus .dai-map-rg-main.is-focus { stroke-opacity: 0.68; }
+/* 自己脚下的地界：主域淡亮边、子域实亮边。细形状也只换给这两块。 */
+#daiMapOverlay .dai-map-rg-main.is-home { stroke: var(--dai-accent); stroke-opacity: 0.5; stroke-width: 2.1; }
+#daiMapOverlay .dai-map-rg-sub.is-home { stroke: var(--dai-accent); stroke-opacity: 0.7; stroke-width: 1.6; }
+#daiMapOverlay[data-z="near"] .dai-map-rg-sub.is-home { stroke-width: 2; }
+#daiMapOverlay.has-focus .dai-map-rg-sub.is-home { fill-opacity: 0.5 !important; stroke-opacity: 0.5; }
+
+#daiMapOverlay text.dai-map-lb {
+    pointer-events: none; text-anchor: middle; dominant-baseline: middle; paint-order: stroke;
+    font-family: var(--dai-font-display);
+}
+#daiMapOverlay .dai-map-lb.main { font-weight: 800; fill: var(--dai-text); stroke: var(--dai-bg); stroke-opacity: 0.9; letter-spacing: 0.18em; }
+#daiMapOverlay .dai-map-lb.sub { font-weight: 700; fill: var(--dai-muted); stroke: var(--dai-bg); stroke-opacity: 0.86; letter-spacing: 0.06em; }
+#daiMapOverlay .dai-map-lb.poi { font-weight: 600; fill: var(--dai-muted); stroke: var(--dai-bg); stroke-opacity: 0.88; letter-spacing: 0.02em; }
+
+#daiMapOverlay circle.dai-map-poi { fill: var(--dai-muted); fill-opacity: 0.3; stroke: var(--dai-bg); cursor: pointer; transition: fill-opacity 0.15s; }
+#daiMapOverlay circle.dai-map-poi.pri { fill: var(--dai-accent); fill-opacity: 0.6; }
+#daiMapOverlay circle.dai-map-poi:hover { fill-opacity: 0.95; stroke: var(--dai-text); stroke-opacity: 0.45; }
+#daiMapOverlay circle.dai-map-here-dot { fill: var(--dai-accent-hi); fill-opacity: 0.95; stroke: var(--dai-bg); stroke-width: 1.6; }
+
+#daiMapOverlay .dai-map-frame { position: absolute; inset: 14px; z-index: 3; pointer-events: none; border: 1px solid color-mix(in srgb, var(--dai-border) 60%, transparent); }
+#daiMapOverlay .dai-map-frame::before { content: ""; position: absolute; inset: 5px; border: 2px solid color-mix(in srgb, var(--dai-border) 90%, transparent); }
+#daiMapOverlay .dai-map-frame i { position: absolute; width: 24px; height: 24px; border: 2.5px solid var(--dai-accent); opacity: 0.75; }
+#daiMapOverlay .dai-map-frame i.tl { top: -2px; left: -2px; border-right: 0; border-bottom: 0; }
+#daiMapOverlay .dai-map-frame i.tr { top: -2px; right: -2px; border-left: 0; border-bottom: 0; }
+#daiMapOverlay .dai-map-frame i.bl { bottom: -2px; left: -2px; border-right: 0; border-top: 0; }
+#daiMapOverlay .dai-map-frame i.br { bottom: -2px; right: -2px; border-left: 0; border-top: 0; }
+
+#daiMapOverlay .dai-map-plate {
+    position: absolute; z-index: 5;
+    background: color-mix(in srgb, var(--dai-surface) 94%, transparent);
+    border: 1px solid color-mix(in srgb, var(--dai-border) 90%, transparent);
+    box-shadow: 0 8px 26px #0008;
+    backdrop-filter: blur(3px);
+}
+#daiMapOverlay .dai-map-title { left: 30px; top: 30px; padding: 11px 18px 10px; }
+#daiMapOverlay .dai-map-title .t1 { font-family: var(--dai-font-display); font-size: 19px; font-weight: 800; letter-spacing: 0.3em; }
+#daiMapOverlay .dai-map-title .t1 b { color: var(--dai-accent); }
+#daiMapOverlay .dai-map-title .t2 { margin-top: 4px; font-family: var(--dai-font-mono); font-size: 8px; letter-spacing: 0.24em; color: var(--dai-muted); }
+#daiMapOverlay .dai-map-title .t3 { margin-top: 7px; font-size: 10.5px; color: var(--dai-muted); letter-spacing: 0.08em; }
+#daiMapOverlay .dai-map-title .t3 i { font-style: normal; color: var(--dai-accent); }
+
+#daiMapOverlay .dai-map-tools { right: 30px; top: 30px; width: 268px; padding: 10px 11px; }
+#daiMapOverlay .dai-map-tools .row { display: flex; gap: 5px; }
+#daiMapOverlay #daiMapQ {
+    flex: 1; min-width: 0; font: inherit; font-size: 12px; padding: 5px 8px;
+    color: var(--dai-text); background: var(--dai-bg);
+    border: 1px solid color-mix(in srgb, var(--dai-border) 90%, transparent); outline: none;
+}
+#daiMapOverlay #daiMapQ::placeholder { color: var(--dai-muted); }
+#daiMapOverlay #daiMapQ:focus { border-color: var(--dai-accent); }
+#daiMapOverlay .dai-map-tools .zb {
+    font: inherit; font-size: 12px; line-height: 1; padding: 6px 8px; cursor: pointer;
+    color: var(--dai-muted); background: transparent;
+    border: 1px solid color-mix(in srgb, var(--dai-border) 90%, transparent);
+    transition: 0.15s;
+}
+#daiMapOverlay .dai-map-tools .zb:hover { border-color: var(--dai-accent); color: var(--dai-accent); }
+#daiMapOverlay #daiMapHits { margin-top: 6px; max-height: 210px; overflow: auto; display: none; }
+#daiMapOverlay #daiMapHits.on { display: block; }
+#daiMapOverlay #daiMapHits .hit {
+    display: flex; align-items: baseline; gap: 6px; padding: 5px; cursor: pointer;
+    border-bottom: 1px dotted color-mix(in srgb, var(--dai-border) 70%, transparent);
+}
+#daiMapOverlay #daiMapHits .hit:hover { background: var(--dai-accent-soft); }
+#daiMapOverlay #daiMapHits .hit b { font-size: 11.5px; font-weight: 700; }
+#daiMapOverlay #daiMapHits .hit span { margin-left: auto; font-size: 9px; color: var(--dai-muted); white-space: nowrap; }
+#daiMapOverlay #daiMapHits .hit.none { cursor: default; color: var(--dai-muted); font-size: 11px; }
+#daiMapOverlay .dai-map-tools .zinfo {
+    margin-top: 7px; display: flex; align-items: center; gap: 6px;
+    font-family: var(--dai-font-mono); font-size: 8.5px; color: var(--dai-muted); letter-spacing: 0.1em;
+}
+#daiMapOverlay .dai-map-tools .zinfo .bar { flex: 1; height: 3px; background: color-mix(in srgb, var(--dai-border) 80%, transparent); position: relative; }
+#daiMapOverlay .dai-map-tools .zinfo .bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--dai-accent); width: 10%; }
+
+#daiMapOverlay .dai-map-legend { left: 30px; bottom: 30px; width: 226px; padding: 9px 11px 10px; }
+#daiMapOverlay .dai-map-legend .hd { font-family: var(--dai-font-mono); font-size: 7.5px; letter-spacing: 0.22em; color: var(--dai-muted); margin-bottom: 6px; }
+#daiMapOverlay .dai-map-legend .row {
+    display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--dai-muted);
+    padding: 2.5px 0; cursor: pointer; letter-spacing: 0.05em;
+}
+#daiMapOverlay .dai-map-legend .row:hover { color: var(--dai-text); }
+#daiMapOverlay .dai-map-legend .row.on { color: var(--dai-accent); font-weight: 700; }
+#daiMapOverlay .dai-map-legend .row .sw { width: 10px; height: 10px; flex: 0 0 auto; border: 1px solid color-mix(in srgb, var(--dai-text) 22%, transparent); }
+#daiMapOverlay .dai-map-legend .row .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#daiMapOverlay .dai-map-legend .row .ct { font-family: var(--dai-font-mono); font-size: 8px; color: var(--dai-muted); }
+#daiMapOverlay .dai-map-legend .tip {
+    margin-top: 7px; padding-top: 6px; font-size: 9.5px; color: var(--dai-muted); line-height: 1.7;
+    border-top: 1px dotted color-mix(in srgb, var(--dai-border) 70%, transparent);
+}
+
+#daiMapOverlay .dai-map-here { right: 30px; bottom: 30px; padding: 6px 11px; }
+#daiMapOverlay .dai-map-here .h { font-family: var(--dai-font-mono); font-size: 7px; letter-spacing: 0.2em; color: var(--dai-muted); }
+#daiMapOverlay .dai-map-here .v { font-size: 12px; font-weight: 700; color: var(--dai-accent); letter-spacing: 0.08em; margin-top: 1px; }
+#daiMapOverlay .dai-map-here .s { font-size: 9.5px; color: var(--dai-muted); letter-spacing: 0.06em; margin-top: 2px; }
+
+#daiMapOverlay .dai-map-card {
+    right: 30px; bottom: 84px; width: 292px; max-height: calc(100vh - 232px); overflow: auto;
+    display: none; padding: 0;
+}
+#daiMapOverlay .dai-map-card.on { display: block; }
+#daiMapOverlay .dai-map-card .cap {
+    display: flex; align-items: center; gap: 6px; padding: 8px 12px;
+    border-bottom: 1px solid color-mix(in srgb, var(--dai-border) 90%, transparent);
+    background: var(--dai-accent-soft);
+}
+#daiMapOverlay .dai-map-card .cap .kk { font-family: var(--dai-font-mono); font-size: 7px; letter-spacing: 0.18em; color: var(--dai-accent); }
+#daiMapOverlay .dai-map-card .cap .cl { margin-left: auto; cursor: pointer; font-size: 12px; color: var(--dai-muted); line-height: 1; padding: 2px 4px; }
+#daiMapOverlay .dai-map-card .cap .cl:hover { color: var(--dai-accent); }
+#daiMapOverlay .dai-map-card h3 { margin: 0; padding: 10px 12px 0; font-family: var(--dai-font-display); font-size: 15px; font-weight: 800; letter-spacing: 0.1em; }
+#daiMapOverlay .dai-map-card .sub { padding: 3px 12px 8px; font-size: 9.5px; color: var(--dai-muted); font-family: var(--dai-font-mono); letter-spacing: 0.04em; }
+#daiMapOverlay .dai-map-card .body {
+    margin: 0 12px 10px; padding-top: 8px; font-size: 11.5px; line-height: 1.85; color: var(--dai-text);
+    letter-spacing: 0.03em; white-space: pre-wrap;
+    border-top: 1px dotted color-mix(in srgb, var(--dai-border) 70%, transparent);
+}
+#daiMapOverlay .dai-map-card .acts { display: flex; gap: 5px; padding: 0 12px 12px; }
+#daiMapOverlay .dai-map-card .acts button {
+    font: inherit; font-size: 11px; padding: 5px 10px; cursor: pointer; letter-spacing: 0.08em;
+    background: var(--dai-accent-soft); color: var(--dai-accent);
+    border: 1px solid color-mix(in srgb, var(--dai-accent) 60%, transparent); transition: 0.15s;
+}
+#daiMapOverlay .dai-map-card .acts button:hover { background: var(--dai-accent); color: var(--dai-bg); }
+#daiMapOverlay .dai-map-card .acts button.gray { background: transparent; color: var(--dai-muted); border-color: color-mix(in srgb, var(--dai-border) 90%, transparent); }
+#daiMapOverlay .dai-map-card .acts button.gray:hover { background: transparent; color: var(--dai-text); border-color: var(--dai-muted); }
+#daiMapOverlay .dai-map-card .near { margin: 0 12px 10px; padding-top: 8px; border-top: 1px dotted color-mix(in srgb, var(--dai-border) 70%, transparent); }
+#daiMapOverlay .dai-map-card .near .hd { font-family: var(--dai-font-mono); font-size: 7px; letter-spacing: 0.18em; color: var(--dai-muted); margin-bottom: 5px; }
+#daiMapOverlay .dai-map-card .near .tag {
+    display: inline-block; margin: 0 5px 5px 0; font-size: 10px; padding: 2px 6px; color: var(--dai-muted); cursor: pointer;
+    border: 1px solid color-mix(in srgb, var(--dai-border) 80%, transparent);
+}
+#daiMapOverlay .dai-map-card .near .tag:hover { border-color: var(--dai-accent); color: var(--dai-accent); }
+#daiMapOverlay .dai-map-hint {
+    position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 5;
+    font-family: var(--dai-font-mono); font-size: 8.5px; letter-spacing: 0.18em; color: var(--dai-muted);
+    opacity: 0.75; pointer-events: none;
+}

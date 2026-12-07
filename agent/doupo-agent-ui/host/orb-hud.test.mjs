@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { ORB_ITEMS, createOrbState, buildOrbPanels, buildWorldPanel, buildSelfPanel, buildNpcPanel, buildNpcDecisionPanel, buildColdPanel, buildImpactPanel, buildImpactEchoes, buildPlotPanel, buildFactsPanel, buildSandboxPanel, buildOverviewPanel, buildMemoryPanel, buildMirrorPanel, buildJournalPanel, buildSettlePanel } from './orb-hud.js';
+import { ORB_ITEMS, createOrbState, buildOrbPanels, buildMapPanel, buildWorldPanel, buildSelfPanel, buildNpcPanel, buildNpcDecisionPanel, buildColdPanel, buildImpactPanel, buildImpactEchoes, buildPlotPanel, buildFactsPanel, buildSandboxPanel, buildOverviewPanel, buildMemoryPanel, buildMirrorPanel, buildJournalPanel, buildSettlePanel } from './orb-hud.js';
 
 // OPT-098: truthful totals and bounded pages expose every record beyond 200.
 for (const count of [201, 1000]) {
@@ -20,8 +20,8 @@ for (const count of [201, 1000]) {
 }
 
 // —— 图标清单：顺序固定、id 唯一、不依赖外部输入 ——
-assert.equal(ORB_ITEMS.length, 14);
-assert.deepEqual(ORB_ITEMS.map(item => item.id), ['overview', 'world', 'self', 'memory', 'npcledger', 'npc', 'cold', 'impact', 'plot', 'facts', 'settle', 'mirror', 'journal', 'sandbox']);
+assert.equal(ORB_ITEMS.length, 15);
+assert.deepEqual(ORB_ITEMS.map(item => item.id), ['overview', 'world', 'map', 'self', 'memory', 'npcledger', 'npc', 'cold', 'impact', 'plot', 'facts', 'settle', 'mirror', 'journal', 'sandbox']);
 assert.ok(ORB_ITEMS.every(item => item.icon && item.title && item.hint));
 for (const probe of [ORB_ITEMS, ORB_ITEMS[0]]) assert.equal(Object.isFrozen(probe), true);
 
@@ -40,7 +40,7 @@ const resumed = createOrbState({ initial: 'impact' });
 assert.deepEqual(resumed.toggle(), { collapsed: false, panelId: 'impact' }, '记住上次选中的功能');
 assert.deepEqual(createOrbState({ initial: 'nope' }).toggle().panelId, null);
 
-// —— 空输入：十四个窗都不炸，全是“暂无”——
+// —— 空输入：十五个窗都不炸，全是“暂无”——
 const empty = buildOrbPanels({});
 for (const item of ORB_ITEMS) {
     const panel = empty[item.id];
@@ -53,6 +53,23 @@ assert.equal(empty.world.rows.find(row => row.label === '所在地'), undefined,
 assert.equal(empty.world.rows.find(row => row.label === '季节'), undefined, '没载入的世界不猜季节');
 assert.equal(empty.npcledger.lists[0].items.length, 0);
 assert.match(empty.sandbox.summary, /还没有口径记录/);
+
+// —— 舆图：没接数据时给「没接上」，接上后报位置与家底 ——
+assert.match(empty.map.summary, /还没接上/);
+const mapPanel = buildMapPanel({
+    hereName: '乌坦城', main: '加玛帝国', sub: '乌坦城郊',
+    mains: [{ n: '加玛帝国', a: 120, subs: 3, pois: 19 }, { n: '中州', a: 980, subs: 20, pois: 310 }],
+    near: [{ n: '云岚宗', i: 3, m: '加玛帝国', s: '云岚宗' }],
+    totalMains: 11, totalSubs: 74, totalPois: 548,
+});
+assert.equal(mapPanel.title, '舆图');
+assert.match(mapPanel.summary, /乌坦城/);
+assert.match(mapPanel.summary, /近旁 1 处地标/);
+assert.equal(mapPanel.rows.find(row => row.label === '此刻所在')?.value, '乌坦城');
+assert.equal(mapPanel.rows.find(row => row.label === '主域')?.value, '11 块');
+assert.equal(mapPanel.rows.find(row => row.label === '地标')?.value, '548 处');
+assert.equal(mapPanel.lists[0].items[0].head, '云岚宗');
+assert.equal(mapPanel.lists[1].items.length, 2);
 
 // —— 纳戒主角标签与账本九项对齐：空着也占行显示「暂无」（与纳戒面板的「—」一致）——
 for (const label of ['姓名', '性别', '年龄', '种族', '出身', '所属', '斗气属性', '天赋', '外貌']) {

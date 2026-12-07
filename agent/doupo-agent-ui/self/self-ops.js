@@ -12,7 +12,7 @@
 const MODEL_TEXT_CAPS = Object.freeze({
     name: 30, grade: 16, type: 12, craft: 12, progress: 16, source: 60,
     note: 120, effect: 160, materials: 160, category: 12,
-    title: 20, text: 80, due: 20, realm: 12, stage: 12, field: 12, reason: 60, result: 12,
+    title: 40, text: 80, due: 20, realm: 12, stage: 12, field: 12, reason: 60, result: 12,
 });
 const MODEL_PROFILE_TEXT_CAP = 60;
 const MODEL_APPEARANCE_CAP = 160;
@@ -23,12 +23,15 @@ export const SELF_MODEL_OPS_MAX = 200;
 export function capSelfOp(op) {
     if (!op || typeof op !== 'object' || Array.isArray(op)) return op;
     const capped = { ...op };
+    const rawText = typeof capped.text === 'string' ? capped.text.trim() : null;
     for (const [field, cap] of Object.entries(MODEL_TEXT_CAPS)) {
         if (typeof capped[field] === 'string') capped[field] = capped[field].trim().slice(0, cap);
     }
-    if (capped.field === 'appearance') capped.text = String(capped.text ?? '').slice(0, MODEL_APPEARANCE_CAP);
-    else if (capped.field === 'attribute') capped.text = String(capped.text ?? '').slice(0, MODEL_ATTRIBUTE_CAP);
-    else if (typeof capped.text === 'string') capped.text = capped.text.slice(0, MODEL_PROFILE_TEXT_CAP);
+    if (capped.op === 'setProfile' && rawText !== null) {
+        if (capped.field === 'appearance') capped.text = rawText.slice(0, MODEL_APPEARANCE_CAP);
+        else if (capped.field === 'attribute') capped.text = rawText.slice(0, MODEL_ATTRIBUTE_CAP);
+        else capped.text = rawText.slice(0, MODEL_PROFILE_TEXT_CAP);
+    }
     return capped;
 }
 
@@ -44,7 +47,7 @@ export const SELF_GUIDE = [
     '{"op":"addSkill","name":"吸掌","grade":"玄阶低级","type":"攻击","source":"药老口传","note":"药老随手传的入门斗技","effect":"贴身爆发，一丈内隔空摄物伤人"}',
     '{"op":"addItem","name":"回气丹","category":"丹药","grade":"一品","count":3,"source":"坊市药铺购得","note":"瓷瓶装，色泽温润","effect":"服用后缓缓恢复斗气"}',
     '```',
-    '可用操作：setProfile(field:name|gender|age|race|origin|affiliation|talent|appearance,text≤60字，attribute≤12字)；setRealm(realm≤12字,stage≤12字，如 斗者+三星)；setGold(amount≥0)/addGold(amount，可为负)；addTitle/removeTitle(text≤16字)；addTechnique/addSkill(name,grade,type,progress,source,note,effect)；updateTechnique/updateSkill(id,…字段)；removeTechnique/removeSkill(id)；addEquipment(name,grade,type,source,note,effect)/updateEquipment(id,…字段)/removeEquipment(id)；addTreasure(name,grade,type,source,note,effect)/updateTreasure(id,…字段)/removeTreasure(id)；addItem(name,category,grade,count,note,effect)/updateItem(id,count,grade,note,effect)/removeItem(id,count)；addRecipe(name,craft,grade,materials,note,effect)/removeRecipe(id)；startCraft(name,craft,days,note)/finishCraft(id,result:success|fail,note)；addGoal(title必写≤20字短标题,text≤80字完整内容,priority:主线|支线,due)/finishGoal(id)/removeGoal(id)。目标 title 只写短标题，完整内容放 text，两者不要重复；缺 title 的条目会被脚本整条拒绝。id 只能用纳戒清单里已有的编号。',
+    '可用操作：setProfile(field:name|gender|age|race|origin|affiliation|talent|appearance,text≤60字，attribute≤12字)；setRealm(realm≤12字,stage≤12字，如 斗者+三星)；setGold(amount≥0)/addGold(amount，可为负)；addTitle/removeTitle(text≤16字)；addTechnique/addSkill(name,grade,type,progress,source,note,effect)；updateTechnique/updateSkill(id,…字段)；removeTechnique/removeSkill(id)；addEquipment(name,grade,type,source,note,effect)/updateEquipment(id,…字段)/removeEquipment(id)；addTreasure(name,grade,type,source,note,effect)/updateTreasure(id,…字段)/removeTreasure(id)；addItem(name,category,grade,count,note,effect)/updateItem(id,count,grade,note,effect)/removeItem(id,count)；addRecipe(name,craft,grade,materials,note,effect)/removeRecipe(id)；startCraft(name,craft,days,note)/finishCraft(id,result:success|fail,note)；addGoal(title必写≤40字短标题,text≤80字完整内容,priority:主线|支线,due)/finishGoal(id)/removeGoal(id)。目标 title 只写短标题，完整内容放 text，两者不要重复；缺 title 的条目会被脚本整条拒绝。id 只能用纳戒清单里已有的编号。',
     '记账规则：只记主角自己身上的变化，有据可依（从最近剧情里长出来），不要照搬原著桥段；境界突破必须剧情真到位，不轻易写；获得功法斗技、丹药、装备要有来源。穿在身上的装备用 addEquipment 记进装备栏（type：武器|防具|饰品|其他），脱下、损毁或被夺用 removeEquipment，行囊只放没在用的东西；天材地宝（异火、妖丹、灵矿、先天灵物之类）用 addTreasure 单独记进天材地宝栏（type：异火|灵物|矿石|其他），易主或耗尽用 removeTreasure；炼制成功后要用 addItem 把成品记进行囊（成品是穿的就记装备栏）。',
     '详情纪律：正文里对一件东西的描述必须原样抄进字段里——effect（效果）写「有什么用、什么威力」：功法斗技写威力与修习层次，装备写防护/攻击效果，天材地宝写能力，丹药写药效；note（备注）写外观、来历与零散补充；grade（品阶写全，如「玄阶中品」而不是「玄阶」）、source（来源：第几楼、谁给的、哪买的）、progress（功法修习进度），正文里有就都要填上；addRecipe 把主要材料写进 materials。只交名字（note、effect、grade、source、progress 全空）的新条目会被脚本整条拒绝——金币扣了货没入账就是烂账；grade/source 写了但 note、effect 还空的条目会被标「详情待补」，之后要补全。旧条目信息不全而正文这轮提到它时，顺手用 update 操作把缺的详情补全（纳戒现状里标了「详情待补」的就是缺详情的旧条目）。只记这一轮的变化，之前楼里已经记过账的交易不要重复入账；买卖两讫，扣金币必须同轮把货记上。',
     '没有需要记下的变化就完全不要输出这个区块；正文照常写给玩家看，指令只是记账。',

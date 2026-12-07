@@ -17,7 +17,7 @@ const attempted = (extra = {}) => ({ id: 'a1', category: 'general', evidence: '�
 test('difficulty ladder and constants keep the BitD-style spread', () => {
     assert.deepEqual([...SETTLE_DIFFICULTIES], ['controlled', 'standard', 'risky', 'desperate']);
     assert.equal(SETTLE_DIFFICULTY_LABELS.desperate, '绝望');
-    assert.deepEqual(SETTLE_DIFFICULTY_DC, { controlled: 8, standard: 11, risky: 14, desperate: 17 });
+    assert.deepEqual(SETTLE_DIFFICULTY_DC, { controlled: 6, standard: 9, risky: 12, desperate: 15 });
     assert.equal(SETTLE_DICE_SIDES, 20);
     assert.equal(SETTLE_PARTIAL_MARGIN, 4);
     assert.equal(SETTLE_MODIFIER_MAX, 3);
@@ -60,14 +60,14 @@ test('modifiers need reasons, clamp per entry and in total, and record every adj
 test('single adjudication: d20+modifier against DC with nat 1 / nat 20 rules', () => {
     assert.deepEqual(pick(adjudicateSettleAction({ difficulty: 'standard' }, { rng: sequence([die(14)]) })), { die: 14, status: 'success' });
     assert.deepEqual(pick(adjudicateSettleAction({ difficulty: 'standard' }, { rng: sequence([die(7)]) })), { die: 7, status: 'partial' });
-    assert.deepEqual(pick(adjudicateSettleAction({ difficulty: 'standard' }, { rng: sequence([die(6)]) })), { die: 6, status: 'failure' });
+    assert.deepEqual(pick(adjudicateSettleAction({ difficulty: 'standard' }, { rng: sequence([die(4)]) })), { die: 4, status: 'failure' });
     assert.deepEqual(pick(adjudicateSettleAction({ difficulty: 'desperate' }, { rng: sequence([die(20)]) })), { die: 20, status: 'success' }, 'nat 20 必成');
     assert.deepEqual(pick(adjudicateSettleAction({ difficulty: 'controlled' }, { rng: sequence([die(1)]) })), { die: 1, status: 'failure' }, 'nat 1 必败');
-    assert.deepEqual(pick(adjudicateSettleAction({ difficulty: 'controlled' }, { rng: sequence([die(8)]) })), { die: 8, status: 'success' }, '受控 dc=8');
+    assert.deepEqual(pick(adjudicateSettleAction({ difficulty: 'controlled' }, { rng: sequence([die(8)]) })), { die: 8, status: 'success' }, '受控 dc=6');
     assert.deepEqual(pick(adjudicateSettleAction({ difficulty: 'controlled' }, { rng: sequence([die(4)]) })), { die: 4, status: 'partial' }, 'dc-4 边界算部分成功');
-    assert.deepEqual(pick(adjudicateSettleAction({ difficulty: 'desperate', modifiers: [{ reason: '族徽令牌', value: 3 }] }, { rng: sequence([die(14)]) })), { die: 14, status: 'success' }, '14+3=17 ≥ 17 边界成功');
-    assert.deepEqual(pick(adjudicateSettleAction({ difficulty: 'desperate', modifiers: [{ reason: '族徽令牌', value: 3 }] }, { rng: sequence([die(9)]) })), { die: 9, status: 'failure' }, '9+3=12 < 13 失败');
-    assert.deepEqual(pick(adjudicateSettleAction({ difficulty: 'desperate', modifiers: [{ reason: '族徽令牌', value: 4 }] }, { rng: sequence([die(14)]) })), { die: 14, status: 'success' }, '修正收敛后 14+4=18 ≥ 17');
+    assert.deepEqual(pick(adjudicateSettleAction({ difficulty: 'desperate', modifiers: [{ reason: '族徽令牌', value: 3 }] }, { rng: sequence([die(14)]) })), { die: 14, status: 'success' }, '14+3=17 ≥ 15 成功');
+    assert.deepEqual(pick(adjudicateSettleAction({ difficulty: 'desperate', modifiers: [{ reason: '族徽令牌', value: 3 }] }, { rng: sequence([die(7)]) })), { die: 7, status: 'failure' }, '7+3=10 < 11 失败');
+    assert.deepEqual(pick(adjudicateSettleAction({ difficulty: 'desperate', modifiers: [{ reason: '族徽令牌', value: 4 }] }, { rng: sequence([die(14)]) })), { die: 14, status: 'success' }, '修正收敛后 14+4=18 ≥ 15');
 
     function pick(result) { return { die: result.die, status: result.status }; }
 });
@@ -96,9 +96,21 @@ test('dice can only downgrade: failure claim stays failure even on a winning rol
     assert.equal(result.overridden, 0);
 });
 
-test('partial claim survives a winning roll untouched', () => {
+// v1.46：partial 掷出成功可升为 success；failure 仍不升（模型没准备成功收益）。
+test('partial claim is upgraded by a winning roll, failure claim still never upgrades', () => {
+    const partial = attempted({ status: 'partial', consequences: ['【耗时·轻】多排队'] });
+    const result = applySettleDice([partial], { rng: sequence([die(20)]) });
+    assert.equal(result.actions[0].status, 'success');
+    assert.equal(result.actions[0].dice.upgraded, true);
+    assert.equal(result.overridden, 1);
+    const failed = applySettleDice([attempted({ status: 'failure', outcome: '没买到' })], { rng: sequence([die(20)]) });
+    assert.equal(failed.actions[0].status, 'failure', '失败声明不被骰子强行翻案');
+    assert.equal(failed.overridden, 0);
+});
+
+test('partial claim without a winning roll keeps its consequences untouched', () => {
     const action = attempted({ status: 'partial', consequences: ['【耗时·轻】多排队'] });
-    const result = applySettleDice([action], { rng: sequence([die(20)]) });
+    const result = applySettleDice([action], { rng: sequence([die(8)]) });
     assert.equal(result.actions[0].status, 'partial');
     assert.deepEqual(result.actions[0].consequences, ['【耗时·轻】多排队'], '未降级不补保底代价');
 });
@@ -109,7 +121,7 @@ test('downgrade to failure keeps only real costs, swaps the outcome, and keeps t
         consequences: ['【资源·轻】花了十枚金币', '顺路打听消息'],
         effects: [gold(10, { reason: '倒卖赚的' }), gold(-10)],
     });
-    const result = applySettleDice([action], { rng: sequence([die(6)]) });
+    const result = applySettleDice([action], { rng: sequence([die(4)]) });
     const settled = result.actions[0];
     assert.equal(settled.status, 'failure');
     assert.equal(settled.dice.override, true);

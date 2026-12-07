@@ -46,13 +46,15 @@ import { probeHostCapabilities } from './host/capability-preflight.js';
 import { createHostStorage } from './host/host-storage.js';
 import { buildControlDashboard, normalizeTheme } from './host/control-dashboard.js';
 import { ORB_ITEMS, buildOrbPanels, buildImpactEchoes, createOrbState } from './host/orb-hud.js';
+import { openMap, closeMap, isMapOpen, mapSnapshot, setMapHere } from './map/map-view.js';
 import { createOrbToasts, npcLedgerResultToToasts, selfResultToToasts, applyResultToToasts, rejectionToToast } from './host/orb-toast.js';
 import { createTurnStages } from './core/turn-stages.js';
 import { createLitePick } from './lite/lite-pick.js';
 import { createLiteSettle } from './lite/lite-settle.js';
 import { SETTLE_CATEGORIES, resolveCategory } from './core/settle-categories.js';
 import { SETTLE_RESULT_PROMPT, SETTLE_INJECTION_SOURCES, buildSettleResultUser, buildSettleRetryUser, buildSettleState, buildSettleContextState, compareSettleState, parseSettleResult, reviewSettleEffects, renderSettleInjection } from './settle/settle-adjudicate.js';
-import { createSettleDiceRng, SETTLE_DIFFICULTY_LABELS } from './settle/settle-difficulty.js';
+import { createSettleDiceRng, SETTLE_DIFFICULTY_LABELS, SETTLE_TIER_DC } from './settle/settle-difficulty.js';
+import { SETTLE_TIERS, SETTLE_TIER_LABELS, normalizeSettleTier, settleTierRules } from './settle/settle-tier.js';
 import { createSettleSession, shouldClearSettleOnGenerationEnd } from './settle/settle-session.js';
 import { createLlmClient, listModels } from './host/llm-client.js';
 import { detectStVersion, isSupportedStVersion, isTauriTavern, MIN_ST_VERSION } from './host/st-version.js';
@@ -1810,24 +1812,40 @@ function tavernWorldbookApi() {
     return null;
 }
 
+/**
+ * 把所有世界书里的 MVU 申报教学条目对齐到 enable。
+ * 修复包建议 1（2026-12-06 采纳）：原来循环里命中第一本就 return，多本世界书时第二本起永远停不掉。
+ * 现在扫完所有世界书，每本命中的都对齐，最后统一回报。
+ */
 async function setMvuDeclarationEntries(enable) {
     try {
         const th = tavernWorldbookApi();
         if (!th) return { status: 'unavailable' };
         const names = th.getWorldbookNames() ?? [];
+        const touched = [];
+        const failed = [];
         for (const name of names) {
             let entries;
-            try { entries = await th.getWorldbook(name); } catch { continue; }
+            try { entries = await th.getWorldbook(name); } catch (error) {
+                failed.push({ world: name, reason: String(error?.message ?? error).slice(0, 120) });
+                continue;
+            }
             if (!Array.isArray(entries)) continue;
             const matched = entries.some(entry => MVU_DECLARATION_COMMENTS.some(comment => (entry.name || '').includes(comment)));
             if (!matched) continue;
             // 只改目标条目的 enabled，其余原样交回（TH 按部分深合并写回）
-            await th.updateWorldbookWith(name, current => (Array.isArray(current) ? current : entries).map(entry => {
-                if (!MVU_DECLARATION_COMMENTS.some(comment => (entry.name || '').includes(comment))) return entry;
-                return { ...entry, enabled: enable === true };
-            }));
-            return { status: 'ok', world: name };
+            try {
+                await th.updateWorldbookWith(name, current => (Array.isArray(current) ? current : entries).map(entry => {
+                    if (!MVU_DECLARATION_COMMENTS.some(comment => (entry.name || '').includes(comment))) return entry;
+                    return { ...entry, enabled: enable === true };
+                }));
+                touched.push(name);
+            } catch (error) {
+                failed.push({ world: name, reason: String(error?.message ?? error).slice(0, 120) });
+            }
         }
+        if (touched.length) return { status: 'ok', world: touched[0], worlds: touched, failed };
+        if (failed.length) return { status: 'error', reason: failed[0].reason, worlds: [], failed };
         return { status: 'not_found' };
     } catch (error) {
         return { status: 'error', reason: String(error?.message ?? error).slice(0, 160) };
@@ -2395,8 +2413,11 @@ function groupOverrides(group) {
 }
 
 /**
- * 玩家此刻的位置/境界：等“个人信息”功能做好，用 setNpcPlayerContextProvider 接进来即可。
- * 没接就返回 null，注入里也不会多出一行。
+ * 玩家此刻的位置/境界：优先用外部「个人信息」模块注册的 provider
+ * （大前端 v2.0 的 wirePlayerContextProvider 会在 bridge-ready 时注册）。
+ * 修复包建议 3（2026-12-06 采纳）：provider 没注册时——例如老卡只开悬浮球、
+ * 或根本没装大前端——不再直接返回 null，改成从纳戒账本 + 世界快照里兜底拼一份，
+ * 免得 NPC 对话与人物记录员永远拿不到「玩家在哪、什么境界」。
  */
 let npcPlayerContextProvider = null;
 
@@ -2405,12 +2426,39 @@ export function setNpcPlayerContextProvider(provider) {
     return { status: npcPlayerContextProvider ? 'connected' : 'cleared' };
 }
 
+/** provider 缺席时的兜底：纳戒档案（名/境界/属性）+ 世界快照里的当前地点。 */
+function npcPlayerContextFallback() {
+    const out = {};
+    try {
+        const snapshot = agentSelfRuntime.snapshot();
+        const profile = snapshot?.profile ?? {};
+        const name = text(profile.name);
+        if (name) out.name = name;
+        const realm = [text(snapshot?.realm?.realm), text(snapshot?.realm?.stage)].filter(Boolean).join('');
+        if (realm) out.realm = realm;
+        const attribute = text(profile.attribute);
+        const bits = [attribute ? `${attribute}属性` : '', text(profile.race), text(profile.affiliation)]
+            .filter(Boolean)
+            .join('·');
+        if (bits) out.status = bits;
+    } catch { /* 账本不可用时保持空 */ }
+    if (!out.location) {
+        try {
+            const info = agentWorldRuntime.snapshot()?.info ?? {};
+            const location = text(info.location);
+            if (location) out.location = location;
+        } catch { /* 世界快照不可用时保持空 */ }
+    }
+    return Object.keys(out).length ? out : null;
+}
+
 function npcPlayerContext() {
     try {
         const value = npcPlayerContextProvider ? npcPlayerContextProvider() : null;
-        return value && typeof value === 'object' ? value : null;
+        if (value && typeof value === 'object' && Object.keys(value).length) return value;
+        return npcPlayerContextFallback();
     } catch {
-        return null;
+        return npcPlayerContextProvider ? null : npcPlayerContextFallback();
     }
 }
 
@@ -5818,7 +5866,16 @@ async function collectSettleMaterials(chat = null) {
     }
     const user = buildSettleResultUser({ input, floors, worldbookLines, injections: readInjectedChannelTexts(), state: contextState });
     const customRules = settings.customCategories.map(item => `${item.id}（${item.name}）：${item.prompt}`).join('\n');
-    const system = `${settings.resultPrompt}\n\n【用户另行配置的类别补充规则，输出格式仍服从 v2】\n${SETTLE_CATEGORIES.filter(category => currentSettings().settle?.prompt?.[category.id]?.trim()).map(category => `${category.id}：${settings.promptFor(category.id)}`).join('\n\n') || '无，采用自适应默认规则'}\n\n【自定义类别，仅叙事扩展，不扩大字段权限】\n${customRules || '无'}\n\n【当前运行契约 v2】一次调用按明确行动输出 version:2、actions 数组；每项有 id/category/evidence/dependsOn/status/outcome/consequences/effects，并附 difficulty 与 modifiers——成败由脚本掷骰裁定（只降不升），你只报风险档位与带依据的修正；consequences 支持对象写法 {type,grade,text}。无真实数值不编精确变化，有文字结果也可 effects:[]。类别旧模板中的单结果格式不覆盖本契约。`;
+    // v1.47（用户 m13556）：运行契约按判定强度四档改写，模型看到的口径要和脚本实际执行的一致，
+    // 否则简单档还在被要求「精确到数值」、地狱档却以为能随便写。
+    const tierRules = settleTierRules(settings.tier);
+    const tierContract = {
+        easy: '判定强度：简单。你只负责推进剧情，成败照你写的走，不掷骰、不做数值入账、不因证据或结构拒审；effects 可以留空，用 consequences 写清发生了什么。',
+        normal: '判定强度：普通。只做合理性考核：证据要在玩家输入里，依赖/类别/成败文案不能自相矛盾。数值不较真——账本没有的 hp/斗气/名声不要编精确变化，写成 consequences 的文字后果即可；金币、物品、境界有真账本，按真实余额写。',
+        hard: '判定强度：困难。结构、证据、成败文案全查；金币、物品、境界按真实余额核对，文字里宣称的精确金额必须和效果对得上；无账本数值（hp/斗气/名声）仍只作文字后果。',
+        hell: '判定强度：地狱。在困难之上：每个行动的 evidence 必须独占一段原文，不能和别的行动共用；partial/failure 必须写至少一条 consequences 作为代价；单行动效果不超过 8 条。',
+    }[tierRules.tier];
+    const system = `${settings.resultPrompt}\n\n【用户另行配置的类别补充规则，输出格式仍服从 v2】\n${SETTLE_CATEGORIES.filter(category => currentSettings().settle?.prompt?.[category.id]?.trim()).map(category => `${category.id}：${settings.promptFor(category.id)}`).join('\n\n') || '无，采用自适应默认规则'}\n\n【自定义类别，仅叙事扩展，不扩大字段权限】\n${customRules || '无'}\n\n【当前运行契约 v2】一次调用按明确行动输出 version:2、actions 数组；每项有 id/category/evidence/dependsOn/status/outcome/consequences/effects，并附 difficulty 与 modifiers——${tierRules.dice ? '成败由脚本掷骰裁定（成功会降级、部分成功掷出成功会升级），你只报风险档位与带依据的修正' : '成败按你判定的 status 走，脚本不掷骰、不降级'}；consequences 支持对象写法 {type,grade,text}。无真实数值不编精确变化，有文字结果也可 effects:[]。类别旧模板中的单结果格式不覆盖本契约。\n\n【${tierRules.label}档】${tierContract}`;
     if (system.length > 24000) throw new RangeError('结算提示词和自定义规则合计超过 24000 字符；本轮不截断规则、不发起不完整判定');
     const scope = settleScopeKey();
     const liveChat = getHostContext()?.chat ?? [];
@@ -5904,13 +5961,20 @@ async function writeSettleAdjudicationForPrompt({ chat = null, force = false, pr
             }
         }
         if (parsed.status === 'invalid') throw new Error(parsed.error ?? '判定结果不是有效 JSON');
-        // 难度+骰子裁定（只降不升，进阶版）在解析归一后、行动审核前应用；战斗对手境界差自动抬最低档，
+        // 难度+骰子裁定（v1.46 起 partial 可被掷骰升为 success，进阶版）在解析归一后、行动审核前应用；战斗对手境界差自动抬最低档，
         // 波折轮掷一次变数 Oracle。进阶版关着或骰子开关关掉＝旧契约行为（不掷骰、无变数、无保底代价）。
         // 降级后的失败/部分成功由既有审核规则照常复核效果。
-        const diceOn = settleSettings().diceEnabled !== false && advancedMode();
+        // v1.47（用户 m13556）：判定强度四档接管「掷不掷骰、查多严」。简单档 rules.dice=false，
+        // 不掷骰也不降级成败，纯推进剧情；地狱档把难度阈整体抬高（SETTLE_TIER_DC.hell）。
+        const tierRules = settleTierRules(materials.settings.tier);
+        const diceOn = tierRules.dice && settleSettings().diceEnabled !== false && advancedMode();
         const reviewed = reviewSettleEffects(parsed, materials.state, {
             input: materials.input, customCategories: materials.settings.customCategories,
-            ...(diceOn ? { dice: { rng: settleDiceRng, npcs: materials.npcs, playerRealm: materials.state?.player?.realm } } : {}),
+            tier: materials.settings.tier,
+            ...(diceOn ? { dice: {
+                rng: settleDiceRng, npcs: materials.npcs, playerRealm: materials.state?.player?.realm,
+                dcTable: SETTLE_TIER_DC[tierRules.dc] ?? SETTLE_TIER_DC.hard,
+            } } : {}),
         });
         const text = renderSettleInjection(reviewed);
         const record = {
@@ -6089,7 +6153,7 @@ const DAI_ICON_PATHS = Object.freeze({
 const DAI_ORB_ICON_NAMES = Object.freeze({
     overview: 'ding', world: 'mountain', self: 'ring', memory: 'slip', npc: 'person', npcledger: 'ledger',
     cold: 'snow', impact: 'ripple', plot: 'letter', facts: 'book', settle: 'balance', mirror: 'mirror',
-    journal: 'brush', sandbox: 'compass', system: 'gear',
+    journal: 'brush', sandbox: 'compass', system: 'gear', map: 'compass',
 });
 function daiIcon(name) {
     const path = DAI_ICON_PATHS[name];
@@ -6487,6 +6551,9 @@ function settleSettings() {
         resultEnabled: settle.resultEnabled !== false,
         resultOverrides: presetOverrides('settleResult') ?? { connection: 'tavern' },
         resultPrompt: typeof settle.resultPrompt === 'string' && settle.resultPrompt.trim() ? settle.resultPrompt.trim() : SETTLE_RESULT_PROMPT,
+        // v1.47（用户 m13556）：判定强度四档。simple 只推进剧情，normal 只查合理性，
+        // hard 结构证据数值全查，hell 再加严。缺省 normal。
+        tier: normalizeSettleTier(settle.tier),
     };
 }
 
@@ -7913,9 +7980,16 @@ export const doupoAgent = Object.freeze({
         mode: () => apiMode(),
         advanced: () => advancedMode(),
         setting: path => readSettingPath(path),
-        /** 与悬浮球开关同一条写链：updateSetting + 存档 + 重画悬浮球。 */
+        /** 与悬浮球开关同一条写链：updateSetting + 副作用同步 + 存档 + 重画悬浮球。 */
         setSetting: (path, value) => {
             const result = updateSetting(path, value);
+            if (result.status === 'ready') {
+                if (path === 'enableSandboxMode' || String(path).startsWith('sandbox.')) syncSandboxModeFromSettings();
+                if (path === 'setting.worldbook') {
+                    const panel = typeof document !== 'undefined' ? document.getElementById(SETTINGS_PANEL_ID) : null;
+                    scheduleWorldbookSync(panel);
+                }
+            }
             void Promise.resolve(hostStorage.saveSettings()).catch(() => { /* 保存失败下次改动会再试 */ });
             syncOrbHud();
             return result.status;
@@ -8004,8 +8078,10 @@ export const doupoAgent = Object.freeze({
                 const snapshot = agentSelfRuntime.snapshot();
                 return {
                     name: snapshot?.profile?.name ?? '', gender: snapshot?.profile?.gender ?? '',
-                    age: snapshot?.profile?.age ?? '', origin: snapshot?.profile?.origin ?? '',
-                    attribute: snapshot?.profile?.attribute ?? '',
+                    age: snapshot?.profile?.age ?? '', race: snapshot?.profile?.race ?? '',
+                    origin: snapshot?.profile?.origin ?? '', affiliation: snapshot?.profile?.affiliation ?? '',
+                    attribute: snapshot?.profile?.attribute ?? '', talent: snapshot?.profile?.talent ?? '',
+                    appearance: snapshot?.profile?.appearance ?? '',
                     realm: snapshot?.realm?.realm ?? '', stage: snapshot?.realm?.stage ?? '',
                     gold: Number.isInteger(snapshot?.gold) && snapshot.gold > 0 ? String(snapshot.gold) : '',
                 };
@@ -8014,7 +8090,7 @@ export const doupoAgent = Object.freeze({
             submit: async values => {
                 const read = key => String(values?.[key] ?? '').trim();
                 const ops = [];
-                for (const field of ['name', 'gender', 'age', 'origin', 'attribute']) {
+                for (const field of ['name', 'gender', 'age', 'race', 'origin', 'affiliation', 'attribute', 'talent', 'appearance']) {
                     const text = read(field);
                     if (text) ops.push({ op: 'setProfile', field, text });
                 }
@@ -8488,7 +8564,9 @@ let orbToastElement = null;
 let orbToastTimer = 0;
 
 function ensureOrbToastHost() {
-    if (!orbElement || typeof document === 'undefined') return null;
+    if (typeof document === 'undefined') return null;
+    const parent = (root?.isConnected ? root : document.getElementById(ROOT_ID)) ?? document.body;
+    if (!parent) return null;
     if (!orbToastElement || !orbToastElement.isConnected) {
         orbToastElement = makeElement('div', 'dai-orb-toasts');
         orbToastElement.setAttribute('role', 'status');
@@ -8513,7 +8591,9 @@ function ensureOrbToastHost() {
                 if (opened?.status === 'disabled') openAgentPage('npc');
             } else if (action === 'cold') openAgentPage('npcledger', 'npc-cold-bench');
         });
-        orbElement.append(orbToastElement);
+        parent.append(orbToastElement);
+    } else if (orbToastElement.parentElement !== parent) {
+        parent.append(orbToastElement);
     }
     return orbToastElement;
 }
@@ -8522,6 +8602,8 @@ function renderOrbToasts() {
     const host = ensureOrbToastHost();
     if (!host) return;
     const entries = agentOrbToasts.active();
+    // 挂在 .dai-root 里（不受 orbElement.hidden=true 影响）：有胶囊要展示且总控开启时确保容器可见。
+    if (entries.length && root && root.hidden && currentSettings().enabled !== false) root.hidden = false;
     host.replaceChildren(...entries.map(entry => {
         const pill = makeElement('div', `dai-orb-toast is-${entry.tone}${entry.sticky ? ' is-sticky' : ''}`);
         pill.dataset.toastId = String(entry.id);
@@ -8544,20 +8626,27 @@ function renderOrbToasts() {
 }
 
 function positionOrbToasts() {
-    if (!orbToastElement || !orbElement || !orbToastElement.childElementCount || typeof window === 'undefined') return;
-    const ball = orbElement.querySelector('.dai-orb-ball');
-    if (!ball) return;
+    if (!orbToastElement || !orbToastElement.childElementCount || typeof window === 'undefined') return;
     const rect = orbToastElement.getBoundingClientRect();
     const margin = 8;
     const gap = 10;
-    const ballRect = ball.getBoundingClientRect();
-    // 默认球右侧横排；右缘放不下换到球左侧；整列上下夹回视口内。
-    let left = ballRect.right + gap;
-    if (left + rect.width > window.innerWidth - margin) left = ballRect.left - rect.width - gap;
-    left = Math.min(Math.max(margin, left), Math.max(margin, window.innerWidth - rect.width - margin));
-    const centerY = ballRect.top + ballRect.height / 2;
-    let top = centerY - rect.height / 2;
-    top = Math.min(Math.max(margin, top), Math.max(margin, window.innerHeight - rect.height - margin));
+    const ball = orbElement && !orbElement.hidden ? orbElement.querySelector('.dai-orb-ball') : null;
+    const ballRect = ball ? ball.getBoundingClientRect() : null;
+    if (ballRect && (ballRect.width > 0 || ballRect.height > 0)) {
+        // 默认球右侧横排；右缘放不下换到球左侧；整列上下夹回视口内。
+        let left = ballRect.right + gap;
+        if (left + rect.width > window.innerWidth - margin) left = ballRect.left - rect.width - gap;
+        left = Math.min(Math.max(margin, left), Math.max(margin, window.innerWidth - rect.width - margin));
+        const centerY = ballRect.top + ballRect.height / 2;
+        let top = centerY - rect.height / 2;
+        top = Math.min(Math.max(margin, top), Math.max(margin, window.innerHeight - rect.height - margin));
+        orbToastElement.style.left = `${Math.round(left)}px`;
+        orbToastElement.style.top = `${Math.round(top)}px`;
+        return;
+    }
+    // 悬浮球隐藏（如 0层大前端卡自动藏球或 showOrb=false）时落右下角安全位，不被隐藏容器吞掉。
+    const left = Math.max(margin, window.innerWidth - rect.width - 16);
+    const top = Math.max(margin, window.innerHeight - rect.height - 64);
     orbToastElement.style.left = `${Math.round(left)}px`;
     orbToastElement.style.top = `${Math.round(top)}px`;
 }
@@ -8771,6 +8860,8 @@ function mountOrbHud() {
             if (orbNpcPopElement) { closeOrbNpcPopup(); return; }
             if (orbItemPopElement) { closeOrbItemPopup(); return; }
             if (orbListPopElement) { closeOrbListPopup(); return; }
+            // 舆图浮层在最外面一层：先关它，再收球。
+            if (isMapOpen()) { closeMap(); return; }
             if (npcChatWindow) { void closeNpcChatWindow(); return; }
             if (orbState.collapsed) return;
             orbState.collapse();
@@ -8845,6 +8936,8 @@ function syncOrbHud() {
     // 详情小卡与「全部」副窗跟着各自的信息窗走：收起或换图标都收走。
     if (orbItemPopElement && (orbState.collapsed || orbItemPopRef?.panelId !== orbState.panelId)) closeOrbItemPopup();
     if (orbListPopElement && (orbState.collapsed || orbListPopRef?.panelId !== orbState.panelId)) closeOrbListPopup();
+    // 舆图是全屏浮层：收起球或换到别的图标就一并收掉，免得盖住聊天。
+    if (isMapOpen() && (orbState.collapsed || orbState.panelId !== 'map')) closeMap();
     if (orbState.collapsed || !orbState.panelId) {
         panel.hidden = true;
         panel.replaceChildren();
@@ -8886,12 +8979,26 @@ function impactAnswersMap() {
     return map;
 }
 
+function currentDashboardScope(tasks = [], records = []) {
+    const base = currentAgentScope();
+    const taskIds = new Set();
+    for (const item of [...tasks, ...records]) {
+        if (item && item.sessionId === base.sessionId && item.branchId === base.branchId && typeof item.taskId === 'string' && item.taskId) {
+            taskIds.add(item.taskId);
+        }
+    }
+    if (typeof currentTaskId === 'string' && currentTaskId) taskIds.add(currentTaskId);
+    return { sessionId: base.sessionId, branchId: base.branchId, taskIds: [...taskIds] };
+}
+
 function collectOrbData() {
     const settings = currentSettings();
     const safe = getter => { try { return getter(); } catch { return undefined; } };
     const manualVolume = Number.isInteger(settings.setting?.progress) && settings.setting.progress > 0 ? settings.setting.progress : null;
     const autoVolume = Number.isInteger(settings.facts?.currentVolume) && settings.facts.currentVolume > 0 ? settings.facts.currentVolume : null;
     const volume = manualVolume ?? autoVolume;
+    const dashboardRecords = safe(() => agentAuditLog.list({ limit: 2000 })) ?? [];
+    const dashboardTasks = safe(() => agentCoordinator.list()) ?? [];
     return {
         calls: safe(() => agentLlmClient.callLog()) ?? [],
         active: safe(() => agentLlmClient.activeLabels()) ?? [],
@@ -8901,8 +9008,9 @@ function collectOrbData() {
         liteSettleParts: (() => { const gatesNow = safe(liteSettleGates) ?? {}; return [gatesNow.npc && '人物', gatesNow.world && '世界', gatesNow.impact && '影响', gatesNow.self && '纳戒', gatesNow.memory && '记忆'].filter(Boolean); })(),
         dashboard: buildControlDashboard({
             settings,
-            records: safe(() => agentAuditLog.list({ limit: 2000 })) ?? [],
-            tasks: safe(() => agentCoordinator.list()) ?? [],
+            records: dashboardRecords,
+            tasks: dashboardTasks,
+            scope: safe(() => currentDashboardScope(dashboardTasks, dashboardRecords)),
             injectionNote: safe(() => agentPromptInjection.inspect().note),
         }),
         world: {
@@ -8973,7 +9081,20 @@ function collectOrbData() {
             enabled: settings.enableSandboxMode === true,
             read: safe(() => agentSandboxMode.read(currentAgentScope())),
         },
+        // 舆图不在这里算图，只把「此刻站在哪」和家底报给悬浮球信息窗；
+        // 全图由 ./map/map-view.js 自己在需要时铺满屏。
+        map: safe(() => mapSnapshot()),
     };
+}
+
+/** 舆图要用「此刻在哪」：世界运转写了地点就用它，没有就退回乌坦城（开局地）。 */
+function currentMapHere() {
+    try {
+        const snapshot = agentWorldRuntime.snapshot();
+        const location = String(snapshot?.info?.location ?? '').trim();
+        if (location) { setMapHere(location); return location; }
+    } catch { /* 运行时没起来就走下面的兜底 */ }
+    return '乌坦城';
 }
 
 /** 悬浮球信息窗的控制条：每功能一个启用开关，每一路模型调用一个重 roll 按钮。
@@ -8981,7 +9102,14 @@ function collectOrbData() {
  *  「撤销上一版贡献再落账」机制兜底，不会双份记账。 */
 const ORB_PANEL_CONTROLS = Object.freeze({
     facts: { setting: 'setting.enabled', title: '原著设定注入', rerolls: [] },
-    settle: { setting: 'enableActionResolution', title: '行动结算', rerolls: [] },
+    // 判定强度四档：大前端右栏与原生设置页都有下拉，球上也得能改，
+    // 否则不装大前端的卡（老卡）只能用默认档。
+    settle: {
+        setting: 'enableActionResolution',
+        title: '行动结算',
+        rerolls: [],
+        select: { path: 'settle.tier', label: '判定强度', options: SETTLE_TIERS, labels: SETTLE_TIER_LABELS, hint: '简单只推进剧情，地狱严格考核' },
+    },
     world: { setting: 'world.eventEnabled', title: '世界运转', rerolls: [['重roll 决定', () => runWorldDecision({ source: 'manual' })]] },
     self: {
         setting: 'enableSelfLedger',
@@ -9002,6 +9130,9 @@ const ORB_PANEL_CONTROLS = Object.freeze({
     impact: { setting: 'enablePlayerImpact', title: '世界影响', rerolls: [['重记这一楼', () => runImpactDecision({ source: 'manual' })]] },
     plot: { setting: 'plot.enabled', title: '剧情线', rerolls: [['重roll 决定', () => runPlotDecision({ source: 'manual' })]] },
     sandbox: { setting: 'enableSandboxMode', title: '开放世界', rerolls: [] },
+    // 舆图没有模型调用，只有「开图」这一个动作：全屏浮层不塞在信息窗里，
+    // 否则在手机上信息窗的宽度铺不开一张图。
+    map: { title: '舆图', rerolls: [], actions: [['开图', '打开斗气大陆全图（Esc 关闭）', () => openMap({ here: currentMapHere() })]] },
 });
 
 function readSettingPath(path) {
@@ -9027,6 +9158,32 @@ function buildOrbPanelControls(title, id) {
         });
         label.append(input, makeElement('span', '', '启用'));
         strip.append(label);
+    }
+    // 下拉档位（目前只有行动结算的判定强度）：球上也必须能改，
+    // 不装大前端的卡没有右栏，只能从球这里进。
+    if (control.select) {
+        const { path, label: labelText, options = [], labels = {}, hint = '' } = control.select;
+        const wrapper = makeElement('label', 'dai-orb-select');
+        if (hint) wrapper.title = hint;
+        const select = document.createElement('select');
+        select.dataset.orbSetting = path;
+        select.setAttribute('aria-label', labelText || '选项');
+        for (const value of options) {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = labels[value] ?? value;
+            select.append(option);
+        }
+        const current = readSettingPath(path);
+        select.value = options.includes(current) ? current : (options.includes('normal') ? 'normal' : options[0] ?? '');
+        select.addEventListener('change', () => {
+            const result = updateSetting(path, select.value);
+            void Promise.resolve(hostStorage.saveSettings()).catch(() => { /* 保存失败下次改动会再试 */ });
+            if (result.status !== 'ready') select.value = String(readSettingPath(path) ?? '');
+            syncOrbHud();
+        });
+        wrapper.append(makeElement('span', 'dai-orb-select-label', labelText || ''), select);
+        strip.append(wrapper);
     }
     for (const [text, run] of control.rerolls ?? []) {
         const button = makeElement('button', 'dai-orb-action', text);
@@ -9421,13 +9578,21 @@ function positionOrbListPopup() {
 // 点它不算点外面，长条不会因此收起；换图标/收起/Esc 一起收走。——
 let orbInitPopElement;
 
-/** 与设置页初始化表单同一份字段清单：key、标签、长度上限；gender 是点选，gold 是数字。 */
+/**
+ * 与设置页初始化表单同一份字段清单：key、标签、长度上限；gender 是点选，gold 是数字。
+ * 修复包建议 2（2026-12-06 采纳）：补上种族/所属/天赋/外貌四项——它们本来就是 setProfile 认的
+ * 档案字段（见 SELF_PROFILE_LABELS 与 self-ops 的 setProfile），只是球上这张表单漏了。
+ */
 const ORB_SELF_INIT_FIELDS = [
     { key: 'name', label: '姓名', max: 24 },
     { key: 'gender', label: '性别', options: ['', '男', '女'] },
     { key: 'age', label: '年龄', max: 12 },
+    { key: 'race', label: '种族', max: 12 },
     { key: 'origin', label: '出身', max: 24 },
+    { key: 'affiliation', label: '所属', max: 24 },
     { key: 'attribute', label: '斗气属性', max: 12 },
+    { key: 'talent', label: '天赋', max: 24 },
+    { key: 'appearance', label: '外貌', max: 60 },
     { key: 'realm', label: '境界', max: 12 },
     { key: 'stage', label: '段位', max: 10 },
     { key: 'gold', label: '金币', kind: 'number' },
@@ -9459,8 +9624,10 @@ function buildOrbSelfInitPopup() {
     const snapshot = agentSelfRuntime.snapshot();
     const current = {
         name: snapshot?.profile?.name ?? '', gender: snapshot?.profile?.gender ?? '',
-        age: snapshot?.profile?.age ?? '', origin: snapshot?.profile?.origin ?? '',
-        attribute: snapshot?.profile?.attribute ?? '',
+        age: snapshot?.profile?.age ?? '', race: snapshot?.profile?.race ?? '',
+        origin: snapshot?.profile?.origin ?? '', affiliation: snapshot?.profile?.affiliation ?? '',
+        attribute: snapshot?.profile?.attribute ?? '', talent: snapshot?.profile?.talent ?? '',
+        appearance: snapshot?.profile?.appearance ?? '',
         realm: snapshot?.realm?.realm ?? '', stage: snapshot?.realm?.stage ?? '',
         gold: Number.isInteger(snapshot?.gold) && snapshot.gold > 0 ? String(snapshot.gold) : '',
     };
@@ -9508,6 +9675,10 @@ function buildOrbSelfInitPopup() {
             }
             if (field.key === 'age') input.placeholder = '如 15 / 十五岁';
             if (field.key === 'origin') input.placeholder = '如 萧家 / 青山镇';
+            if (field.key === 'race') input.placeholder = '如 人族 / 魔族';
+            if (field.key === 'affiliation') input.placeholder = '如 萧家 / 迦南学院';
+            if (field.key === 'talent') input.placeholder = '如 斗之气三段 / 炼药亲和';
+            if (field.key === 'appearance') input.placeholder = '如 身形清瘦、背玄重尺';
             if (field.key === 'attribute') input.placeholder = '火/风/雷/无属性…';
             if (field.key === 'realm') input.placeholder = '斗之气/斗者…';
             if (field.key === 'stage') input.placeholder = '三段/一星…';
@@ -9535,7 +9706,7 @@ async function submitOrbSelfInit(pop, button, status) {
     if (button.disabled) return;
     const read = key => pop.querySelector(`[data-orb-init-field="${key}"]`)?.value?.trim() ?? '';
     const ops = [];
-    for (const field of ['name', 'gender', 'age', 'origin', 'attribute']) {
+    for (const field of ['name', 'gender', 'age', 'race', 'origin', 'affiliation', 'attribute', 'talent', 'appearance']) {
         const text = read(field);
         if (text) ops.push({ op: 'setProfile', field, text });
     }
@@ -10102,6 +10273,7 @@ function disposeOrbHud() {
     if (orbDocumentClick) { document.removeEventListener('pointerdown', orbDocumentClick, true); orbDocumentClick = undefined; }
     if (orbDocumentKey) { document.removeEventListener('keydown', orbDocumentKey); orbDocumentKey = undefined; }
     clearOrbToasts();
+    orbToastElement?.remove();
     orbToastElement = null;
     orbElement = undefined;
     orbInitPopElement = undefined;
@@ -10224,9 +10396,12 @@ function refreshControlDashboard() {
     renderAgentCapabilityMap(panel);
     const list = panel.querySelector('[data-module-list]');
     if (!list) return;
+    const records = agentAuditLog.list({ limit: 2000 });
+    const tasks = agentCoordinator.list();
     const view = buildControlDashboard({
-        settings: currentSettings(), records: agentAuditLog.list({ limit: 2000 }),
-        tasks: agentCoordinator.list(),
+        settings: currentSettings(), records,
+        tasks,
+        scope: currentDashboardScope(tasks, records),
         injectionNote: agentPromptInjection.inspect().note,
     });
     const summary = panel.querySelector('[data-dashboard-summary]');
@@ -10672,7 +10847,7 @@ function createSettingsPanel() {
                         <div class="dai-page-heading"><h3>模型设置</h3><p>扩展会发起的每一次独立模型调用，在这一页只回答一个问题：这个功能用哪套方案。方案（地址、密钥、模型、采样参数、附加参数）在「API设置」页维护，改方案下一轮调用就生效；不绑方案＝跟随酒馆主连接。各功能的提示词不在这一页——到对应功能页里改。</p></div>
                         <div class="dai-settings-card dai-api-mode-card"><div class="dai-card-heading"><b>调用版本</b><small>简略版＝备料三路并成一次「素材总挑选」、记账五路并成一次「总结算」，一轮最多 3 次模型调用（进阶增强关闭）；完整版＝每个功能各一路调用（原有行为，进阶增强关闭）；进阶版＝完整版逐路管线，再叠上全部进阶增强（难度骰子、正文核验、一致性体检、人物关系网、开局摘要、剧情账本决定、语义检索）。切换立即生效，下一轮开始按新版本跑；各版各自记住自己的方案绑定，互不覆盖。</small></div><div class="dai-api-mode-switch" role="radiogroup" aria-label="调用版本"><button type="button" class="dai-api-mode-option" data-api-mode="lite"><b>简略版</b><small>合并调用省次数</small></button><button type="button" class="dai-api-mode-option" data-api-mode="full"><b>完整版</b><small>每功能一路调用</small></button><button type="button" class="dai-api-mode-option" data-api-mode="advanced"><b>进阶版</b><small>完整版＋进阶增强</small></button></div></div><div class="dai-settings-card"><div class="dai-card-heading"><b>功能读取楼层数（全局默认）</b><small>各功能的"看最近几楼 / 喂最近几楼"没单独填就用这个。留空或 0＝自动跟随当前角色卡自带的"整楼隐藏"正则深度：提示词侧清空的正则、显示侧清空的正则都算；扩展自装的「旧楼层隐去」帷幕按屏幕上实际保留的楼数（最近四楼）算——屏幕和主提示词看不见的楼层，功能调用默认就不读。卡上没有这类正则时回落 8；只看角色脚本，不看全局正则；想多喂楼就在这里手动填，单独填的优先。功能调用读楼层本身会按主提示词同款口径套用角色正则，再把显示侧清空类正则（变量申报收纳、召回导语收纳这类替换成空的）也剥掉——被隐藏的块不进功能调用，被整楼隐藏的楼层自动剔除。正文后的调用（人物/世界/影响/纳戒/记忆记账、核验、体检）只读「用户输入＋正文」两楼、全文不截，不看这个数。</small></div><label class="dai-setting-row"><span><b>默认读几楼</b><small>想单独调某个功能，去该功能页填自己的楼数即可，单独填的优先。0层大前端这张卡由卡面自己收楼，留空时沿用 Agent 的四楼口径。<b data-floor-readout class="dai-floor-readout"></b></small></span><input type="number" min="1" step="1" data-setting="readFloors" placeholder="留空或 0＝跟随角色正则"></label></div>
                         <div data-api-mode-section="advanced" hidden>
-                        <div class="dai-settings-card"><div class="dai-card-heading"><b>进阶功能一览</b><small>进阶版＝完整版逐路管线，再叠上学 GitHub 仓库的全部增强，只有进阶版生效，切回完整版/简略版整体静默。各卡位置：难度骰子与变数在「行动结算」页；正文核验在「原著资料」页；一致性体检、人物关系网、传播传闻在「人物簿」页；记忆体检、按人整合、开局摘要在「记忆存储」页；剧情账本在「世界运转」页；语义检索在本页下方。每项仍有自己的开关，进阶版只是放行的总闸。</small></div><ul class="dai-status-list"><li><b>记忆混合检索打分</b><span>钥匙/引文/标题/词面/时间邻近/重要度多路合分排序（Generative Agents 三因子）；完整版/简略版退回钥匙整词命中的旧排序</span></li><li><b>记忆写入查重</b><span>共钥匙且词面相似 ≥0.85 的复述在写入时拦住（MemPalace）；旧口径只查同层同文</span></li><li><b>记忆体检</b><span>孤立钥匙、目录覆盖率、疑似矛盾对的纯本地统计卡</span></li><li><b>按人整合＋相关记忆跳转</b><span>跨账本时间线与共钥匙详情跳转（A-MEM）</span></li><li><b>开局摘要（wake-up）</b><span>切聊天后第一条回复前一次跨账本交底，只注一次</span></li><li><b>语义向量检索</b><span>embeddings 端点叠加余弦相似度，失败静默退回纯本地检索</span></li><li><b>难度＋骰子裁定</b><span>模型报风险档位与带依据修正，脚本掷 d20 对难度判成败，只降不升；波折轮掷变数 Oracle，部分成功补结构化保底代价</span></li><li><b>正文核验（VeriScore 三标签）</b><span>生成后旁路小调用把正文拆成断言对照台账裁决，只记审计不拦正文</span></li><li><b>剧情账本决定</b><span>滚动计划与线索账的自动维护调用，排在世界决定之后</span></li></ul></div>
+                        <div class="dai-settings-card"><div class="dai-card-heading"><b>进阶功能一览</b><small>进阶版＝完整版逐路管线，再叠上学 GitHub 仓库的全部增强，只有进阶版生效，切回完整版/简略版整体静默。各卡位置：难度骰子与变数在「行动结算」页；正文核验在「原著资料」页；一致性体检、人物关系网、传播传闻在「人物簿」页；记忆体检、按人整合、开局摘要在「记忆存储」页；剧情账本在「世界运转」页；语义检索在本页下方。每项仍有自己的开关，进阶版只是放行的总闸。</small></div><ul class="dai-status-list"><li><b>记忆混合检索打分</b><span>钥匙/引文/标题/词面/时间邻近/重要度多路合分排序（Generative Agents 三因子）；完整版/简略版退回钥匙整词命中的旧排序</span></li><li><b>记忆写入查重</b><span>共钥匙且词面相似 ≥0.85 的复述在写入时拦住（MemPalace）；旧口径只查同层同文</span></li><li><b>记忆体检</b><span>孤立钥匙、目录覆盖率、疑似矛盾对的纯本地统计卡</span></li><li><b>按人整合＋相关记忆跳转</b><span>跨账本时间线与共钥匙详情跳转（A-MEM）</span></li><li><b>开局摘要（wake-up）</b><span>切聊天后第一条回复前一次跨账本交底，只注一次</span></li><li><b>语义向量检索</b><span>embeddings 端点叠加余弦相似度，失败静默退回纯本地检索</span></li><li><b>难度＋骰子裁定</b><span>模型报风险档位与带依据修正，脚本掷 d20 对难度判成败，成功会降级、部分成功掷出成功会升级；波折轮掷变数 Oracle，部分成功补结构化保底代价</span></li><li><b>正文核验（VeriScore 三标签）</b><span>生成后旁路小调用把正文拆成断言对照台账裁决，只记审计不拦正文</span></li><li><b>剧情账本决定</b><span>滚动计划与线索账的自动维护调用，排在世界决定之后</span></li></ul></div>
                         <div class="dai-settings-card"><div class="dai-card-heading"><b>语义检索（可选）</b><small>记忆召回与兜底的语义增强：OpenAI 兼容 /v1/embeddings 独立端点（不走酒馆连接、不绑 API 方案——酒馆连接做不了 embeddings）。开启后混合检索在关键词/词面/时间邻近之外叠加语义相似度，同义改述（"陨落心炎"写成"心火"）也能勾回旧账；没配置时全部走纯本地混合检索，零行为变化。向量按聊天存在浏览器 IndexedDB，落账后后台自动补嵌，改文本或换模型会自动重嵌。</small></div><label class="dai-setting-row dai-setting-toggle"><span><b>启用语义检索</b><small>开关在这里，记忆召回决定与关键词兜底自动吃到相似度加成。</small></span><input type="checkbox" data-setting="memory.embedding.enabled"></label><label class="dai-setting-row"><span><b>接口地址</b><small>如 https://api.example.com/v1（/v1 结尾自动接 /embeddings）。</small></span><input type="text" data-setting="memory.embedding.baseUrl" placeholder="https://api.example.com/v1" spellcheck="false"></label><label class="dai-setting-row"><span><b>密钥</b><small>本地服务（LM Studio 等）可留空。</small></span><input type="password" data-setting="memory.embedding.apiKey" spellcheck="false"></label><label class="dai-setting-row"><span><b>向量模型</b><small>如 text-embedding-3-small / embedding-3 / bge-m3；换模型会自动重嵌。</small></span><input type="text" data-setting="memory.embedding.model" spellcheck="false"></label><div class="dai-setting-row dai-setting-actions"><button type="button" class="dai-button dai-button-ghost" data-memory-vector-rebuild>重建本聊天向量</button><small role="status" data-memory-vector-stats>语义检索未开启。</small></div></div>
                         </div>
                         <div data-api-mode-section="full advanced">
@@ -10695,7 +10870,7 @@ function createSettingsPanel() {
                     <section class="dai-settings-page" data-settings-section="facts" role="tabpanel" hidden>
                         <div class="dai-page-heading"><h3>原著设定</h3><p>把世界书条目变成“按需注入”的设定库：建索引、按卷出目录、模型点名、按预算注入正文提示词。</p></div><div class="dai-settings-card"><div class="dai-feature-toggle"><span class="dai-feature-icon" aria-hidden="true">${daiIcon('book')}</span><span><b>启用原著设定注入</b><small>每轮先按本轮输入召回候选，再由模型挑出真正要用的设定，按预算注入正文提示词。</small></span><input type="checkbox" data-setting="setting.enabled"></div></div><div class="dai-settings-card"><div class="dai-card-heading"><b>运行状态</b><small>打开这一页时读取，生成结束后也会刷新。</small></div><ul class="dai-status-list" data-facts-status><li><b>状态</b><span>正在读取……</span></li></ul></div><div class="dai-settings-card"><div class="dai-card-heading"><b>检索库状态</b><small>只读世界书，不改原文件；改完世界书后重新导入一次即可。</small></div><p class="dai-turn-result" data-worldbook-stats role="status">还没有导入。</p><div class="dai-setting-grid"><label class="dai-setting-row"><span><b>选择世界书</b><small>扫描到的名字会记住；选过之后刷新酒馆不用重选。</small></span><select data-worldbook-pick><option value="">（尚未选择）</option></select></label><label class="dai-setting-row"><span><b>手动填写</b><small>列表里没有就填世界书面板里的名字。</small></span><input type="text" list="dai-worldbook-options" data-setting="setting.worldbook" placeholder="例如 斗破世界书"></label></div><datalist id="dai-worldbook-options"></datalist><div class="dai-turn-actions"><button type="button" class="dai-secondary-button" data-agent-worldbook-scan>扫描可选世界书</button><button type="button" class="dai-secondary-button" data-agent-worldbook-import>从世界书导入</button></div><p class="dai-turn-result" data-agent-worldbook-status role="status">还没有导入。</p></div><div class="dai-settings-card"><div class="dai-card-heading"><b>检索库 · 条目浏览</b><small>整库条目在这里翻：按类别/卷过滤、按关键词搜（标题、别名、摘要、正文都算），点行看全文。纯本地过滤，不花模型调用。</small></div><div class="dai-setting-grid"><label class="dai-setting-row"><span><b>关键词</b></span><input type="text" data-facts-search placeholder="例如 加列家 / 乌坦城 / 萧炎"></label><label class="dai-setting-row"><span><b>类别</b></span><select data-facts-cat><option value="">全部类别</option></select></label><label class="dai-setting-row"><span><b>范围</b></span><select data-facts-scope><option value="volume">当前剧情卷</option><option value="all">全书</option></select></label></div><p class="dai-turn-result" data-facts-browser-status role="status">打开页面后自动列出。</p><div class="dai-facts-browser" data-facts-browser></div></div><div class="dai-settings-card"><div class="dai-card-heading"><b>上次注入</b><small>最近一轮实际写进提示词的原著条目；与上面的运行状态分开看。</small></div><div class="dai-facts-injection" data-facts-last-injection role="status">本轮还没有注入过。</div></div><div class="dai-settings-card"><div class="dai-setting-grid"><label class="dai-setting-row"><span><b>当前剧情卷</b><small>自动＝按本轮输入和模型估计；手动选＝锁定这一卷，识别到更后面的卷也会被压回。</small></span><select data-setting="setting.progress"><option value="0">自动判定</option><option value="1">第 1 卷</option><option value="2">第 2 卷</option><option value="3">第 3 卷</option><option value="4">第 4 卷</option><option value="5">第 5 卷</option><option value="6">第 6 卷</option><option value="7">第 7 卷</option><option value="8">第 8 卷</option><option value="9">第 9 卷</option><option value="10">第 10 卷</option><option value="11">第 11 卷</option><option value="12">第 12 卷</option><option value="13">第 13 卷</option><option value="14">第 14 卷</option><option value="15">第 15 卷</option><option value="16">第 16 卷</option><option value="17">第 17 卷</option><option value="18">第 18 卷</option><option value="19">第 19 卷</option><option value="20">第 20 卷</option><option value="21">第 21 卷</option></select></label><label class="dai-setting-row"><span><b>单次注入字数</b><small>0 = 不限制，选中几条就注入几条全文。</small></span><input type="number" min="0" step="100" data-setting="setting.injectionBudget"></label></div></div><div class="dai-settings-card"><div class="dai-card-heading"><b>注入通道</b><small data-injection-status role="status">打开这一页时检测。</small></div><div class="dai-setting-grid"><label class="dai-setting-row dai-setting-toggle"><span><b>启用注入</b><small>关闭后不往提示词里写任何原著内容，正文照常生成。</small></span><input type="checkbox" data-setting="injection.enabled"></label><label class="dai-setting-row"><span><b>插入深度</b><small>从最新一楼往回数；0 表示紧贴末尾、离生成最近。</small></span><input type="number" min="0" max="99" step="1" data-setting="injection.depth"></label><label class="dai-setting-row"><span><b>最大字数</b><small>0 = 不截断；填了才在写入时截断。</small></span><input type="number" min="0" step="100" data-setting="injection.maxChars"></label></div></div><details class="dai-settle-category"><summary><span class="dai-feature-icon" aria-hidden="true">${daiIcon("slip")}</span><span><b>选条提示词</b><small>模型判断“本轮要用哪些原著条目”时收到的 system 指令；点开修改，清空恢复内置默认。</small></span></summary><div class="dai-settle-category-body"><label class="dai-setting-row"><span><b>规则正文</b><small>改完下一轮生效，不用重启。</small></span><textarea data-setting="prompt.select" rows="9" spellcheck="false" placeholder="打开页面会自动铺入当前生效的规则"></textarea></label><div class="dai-setting-row dai-setting-actions"><button type="button" class="dai-button dai-button-ghost" data-prompt-default>填入默认规则</button><small>默认规则口径：提到的就出、本卷故事线默认带、不许编 uid、只输出 JSON。</small></div></div></details><details class="dai-settle-category"><summary><span class="dai-feature-icon" aria-hidden="true">${daiIcon("slip")}</span><span><b>卷外点选提示词</b><small>模型在目录里找不到、报出名字后，脚本搜到候选再问它一次时用的 system 指令；点开修改，清空恢复内置默认。</small></span></summary><div class="dai-settle-category-body"><label class="dai-setting-row"><span><b>规则正文</b><small>只影响“卷外二次点选”，改完下一轮生效。</small></span><textarea data-setting="prompt.lookup" rows="7" spellcheck="false" placeholder="打开页面会自动铺入当前生效的规则"></textarea></label><div class="dai-setting-row dai-setting-actions"><button type="button" class="dai-button dai-button-ghost" data-prompt-default="lookup">填入默认规则</button><small>默认规则含“只从候选里挑、后续卷默认不选”。</small></div></div></details><div class="dai-settings-card" data-api-mode-section="advanced"><div class="dai-card-heading"><b>正文核验（事实审计）</b><small>生成结束后一次旁路小调用：把正文拆成可验证断言，对照本轮注入条目与三本台账裁决（有据/矛盾/无据），只记审计、不拦正文。排在世界/纳戒/人物记账之后跑。整卡只在进阶版显示；接口在「模型设置」页「正文核验」卡。</small></div><div class="dai-feature-toggle"><span class="dai-feature-icon" aria-hidden="true">${daiIcon('book')}</span><span><b>启用正文核验</b><small>关闭后自动与手动都不再跑。</small></span><input type="checkbox" data-setting="verify.enabled"></div><label class="dai-setting-row dai-setting-toggle"><span><b>每轮生成后自动核验</b><small>关闭后只能点“核验这一楼”手动跑。</small></span><input type="checkbox" data-setting="verify.auto"></label><label class="dai-setting-row dai-setting-toggle"><span><b>快筛（省调用）</b><small>正文命中条目名/人物名/境界/数量才发起调用；关闭则每个 AI 楼层都核。闲聊楼层永不产生核验调用。</small></span><input type="checkbox" data-setting="verify.gate"></label><label class="dai-setting-row dai-setting-toggle"><span><b>名字比对（未注入条目审计）</b><small>正文出现没注入过的条目名就记一条。实跑在设定密集的卡上一楼能记 40+ 条（原生世界书注入的设定被正文引用是常态），默认关；要漂移报告再开。</small></span><input type="checkbox" data-setting="verify.nameAudit"></label><p class="dai-turn-result" data-verify-status role="status">还没有运行。生成结束后会自动核验。</p><div class="dai-turn-actions"><button type="button" class="dai-secondary-button" data-verify-run>核验这一楼</button></div><div class="dai-world-decide-result" data-verify-result></div><div class="dai-facts-injection" data-verify-entries role="status">还没有核验记录。</div><details class="dai-prompt-fold"><summary><span><b>核验提示词</b><small>核验模型收到的 system 规则；点开修改，清空恢复内置默认。改写时保持“只输出 JSON”与 claims/verdict 字段名不变。</small></span></summary><label class="dai-setting-row"><span><b>规则正文</b><small>三标签裁决、传闻只判无据、断言不抄原句的规矩都在这里，可按玩法改写。</small></span><textarea data-setting="verify.prompt" rows="10" spellcheck="false" placeholder="打开页面会自动铺入当前生效的规则"></textarea></label><div class="dai-setting-row dai-setting-actions"><button type="button" class="dai-secondary-button" data-verify-default>填入默认规则</button><small>默认规则含“矛盾必须有明确反证、传闻不当事实”。</small></div></details></div></section>
                     <section class="dai-settings-page" data-settings-section="action" role="tabpanel" hidden>
-                        <div class="dai-page-heading"><h3>行动结算</h3><p>生成前一次调用直判本轮行动的结果与资源变化，只有审核后的结果进入正文通道。</p></div><div class="dai-settings-card"><div class="dai-feature-toggle"><span class="dai-feature-icon" aria-hidden="true">${daiIcon("arrow")}</span><span><b>启用行动结算（总开关）</b><small>关闭后行动不再结算：不判定、不算数值变化；正文照常生成，状态保持原样。</small></span><input type="checkbox" data-setting="enableActionResolution"></div></div><div class="dai-settings-card"><div class="dai-feature-toggle"><span class="dai-feature-icon" aria-hidden="true">${daiIcon("balance")}</span><span><b>行动结算注入（生成前直判）</b><small>一次调用按实际行动分别判定，读取相关世界书正文、六路已注入提示词和真账本；有文字后果也正常裁决。只有审核后的结果进入正文通道。生成后仍由原入口记账，并只读核对金币、境界和库存，不会双份扣账。关闭后不调用不注入。</small></span><input type="checkbox" data-setting="settle.resultEnabled"></div><div data-api-mode-section="advanced" hidden><label class="dai-setting-row dai-setting-toggle"><span><b>难度＋骰子裁定（进阶版）</b><small>模型报风险档位（受控/常规/冒险/绝望）与带依据修正（单条 ±3、总计 ±4），脚本掷 d20 对难度判成败，只降不升；对手境界每高一大境界抬一档；波折轮 25% 掷变数 Oracle；部分成功补【类型·等级】结构化保底代价。关闭＝不掷骰，模型怎么判就怎么记。</small></span><input type="checkbox" data-setting="settle.diceEnabled"></label></div><div class="dai-setting-row dai-setting-actions"><button type="button" class="dai-button" data-settle-adjudicate-run>手动预览一次（不注入）</button><span class="dai-turn-result" data-settle-result-status role="status">还没有判定过。生成前判定员会直判这一轮的行动结果并注入正文提示词。</span></div><div class="dai-turn-result" data-settle-result>本轮还没有判定结果。</div><details class="dai-settle-category"><summary><span class="dai-feature-icon" aria-hidden="true">${daiIcon("flame")}</span><span><b>判定提示词</b><small>一次调用输出 version:2 与 actions；每项有行动依据、依赖、结果、文字后果和 effects。清空恢复内置默认。</small></span></summary><div class="dai-settle-category-body"><label class="dai-setting-row"><span><b>提示词正文</b></span><textarea data-setting="settle.resultPrompt" rows="9" spellcheck="false"></textarea></label><div class="dai-setting-row dai-setting-actions"><button type="button" class="dai-button dai-button-ghost" data-prompt-default="settleResult">载入新版多行动模板</button><button type="button" class="dai-button dai-button-ghost" data-settle-follow-default>恢复跟随默认</button><small role="status" data-settle-prompt-warning>自定义原文保留，旧单行动结果可兼容。</small></div></div></details></div><div class="dai-settings-card"><div class="dai-card-heading"><b>类别规则与自定义判定</b><small>生成前一次调用分别裁决多个行动；本页自定义规则作为补充，不会每类再调一次模型。</small></div>${SETTLE_CATEGORY_HTML}<div data-settle-custom-list></div><div class="dai-setting-row dai-setting-actions"><button type="button" class="dai-button dai-button-ghost" data-settle-add-category>＋ 添加自定义判定</button><small role="status" data-settle-custom-status>自定义判定只有名字和提示词：判定走你写的规则，脚本仍做字段白名单把关；最多 8 个。</small></div></div></section>
+                        <div class="dai-page-heading"><h3>行动结算</h3><p>生成前一次调用直判本轮行动的结果与资源变化，只有审核后的结果进入正文通道。</p></div><div class="dai-settings-card"><div class="dai-card-heading"><b>判定强度</b><small>只影响「查多严」，和简略版/完整版/进阶版是两回事（那是调几次模型）。简单＝只推进剧情，不掷骰、不拦行动；普通＝只查合理性（证据、依赖、成败文案是否自相矛盾），数值不较真——账本里还没有 hp/斗气/名声，这类变化只记成文字后果；困难＝结构、证据、金币物品境界全查；地狱＝在困难上再加严：证据必须独占原文、部分成功与失败必须写代价、难度阈整体抬高、单行动效果最多 8 条。</small></div><label class="dai-setting-row"><span><b>四档判定强度</b><small>默认「普通」。</small></span><select data-setting="settle.tier"><option value="easy">简单 · 只推进剧情</option><option value="normal">普通 · 只查合理性</option><option value="hard">困难 · 结构证据数值全查</option><option value="hell">地狱 · 全严格</option></select></label></div><div class="dai-settings-card"><div class="dai-feature-toggle"><span class="dai-feature-icon" aria-hidden="true">${daiIcon("arrow")}</span><span><b>启用行动结算（总开关）</b><small>关闭后行动不再结算：不判定、不算数值变化；正文照常生成，状态保持原样。</small></span><input type="checkbox" data-setting="enableActionResolution"></div></div><div class="dai-settings-card"><div class="dai-feature-toggle"><span class="dai-feature-icon" aria-hidden="true">${daiIcon("balance")}</span><span><b>行动结算注入（生成前直判）</b><small>一次调用按实际行动分别判定，读取相关世界书正文、六路已注入提示词和真账本；有文字后果也正常裁决。只有审核后的结果进入正文通道。生成后仍由原入口记账，并只读核对金币、境界和库存，不会双份扣账。关闭后不调用不注入。</small></span><input type="checkbox" data-setting="settle.resultEnabled"></div><div data-api-mode-section="advanced" hidden><label class="dai-setting-row dai-setting-toggle"><span><b>难度＋骰子裁定（进阶版）</b><small>模型报风险档位（受控/常规/冒险/绝望）与带依据修正（单条 ±3、总计 ±4），脚本掷 d20 对难度判成败（部分成功掷出成功会升为成功，掷出失败会降级）；对手境界每高一大境界抬一档；波折轮 25% 掷变数 Oracle；部分成功补【类型·等级】结构化保底代价。关闭＝不掷骰，模型怎么判就怎么记。</small></span><input type="checkbox" data-setting="settle.diceEnabled"></label></div><div class="dai-setting-row dai-setting-actions"><button type="button" class="dai-button" data-settle-adjudicate-run>手动预览一次（不注入）</button><span class="dai-turn-result" data-settle-result-status role="status">还没有判定过。生成前判定员会直判这一轮的行动结果并注入正文提示词。</span></div><div class="dai-turn-result" data-settle-result>本轮还没有判定结果。</div><details class="dai-settle-category"><summary><span class="dai-feature-icon" aria-hidden="true">${daiIcon("flame")}</span><span><b>判定提示词</b><small>一次调用输出 version:2 与 actions；每项有行动依据、依赖、结果、文字后果和 effects。清空恢复内置默认。</small></span></summary><div class="dai-settle-category-body"><label class="dai-setting-row"><span><b>提示词正文</b></span><textarea data-setting="settle.resultPrompt" rows="9" spellcheck="false"></textarea></label><div class="dai-setting-row dai-setting-actions"><button type="button" class="dai-button dai-button-ghost" data-prompt-default="settleResult">载入新版多行动模板</button><button type="button" class="dai-button dai-button-ghost" data-settle-follow-default>恢复跟随默认</button><small role="status" data-settle-prompt-warning>自定义原文保留，旧单行动结果可兼容。</small></div></div></details></div><div class="dai-settings-card"><div class="dai-card-heading"><b>类别规则与自定义判定</b><small>生成前一次调用分别裁决多个行动；本页自定义规则作为补充，不会每类再调一次模型。</small></div>${SETTLE_CATEGORY_HTML}<div data-settle-custom-list></div><div class="dai-setting-row dai-setting-actions"><button type="button" class="dai-button dai-button-ghost" data-settle-add-category>＋ 添加自定义判定</button><small role="status" data-settle-custom-status>自定义判定只有名字和提示词：判定走你写的规则，脚本仍做字段白名单把关；最多 8 个。</small></div></div></section>
                     <section class="dai-settings-page" data-settings-section="world" role="tabpanel" hidden>
                         <div class="dai-page-heading"><h3>世界运转</h3><p>世界时间和事件由扩展的独立决定请求自动记账（正文保持干净）；这一页是台账展示和手动控制。添加表单都收进了弹窗，页面只看现状。</p></div>
                         <div class="dai-settings-card"><div class="dai-feature-toggle"><span class="dai-feature-icon" aria-hidden="true">${daiIcon("mountain")}</span><span><b>启用世界事件系统</b><small>关闭后不再读模型指令、不再注入世界现状。</small></span><input type="checkbox" data-setting="world.eventEnabled"></div><label class="dai-setting-row dai-setting-toggle"><span><b>注入世界现状</b><small>生成前把时钟、现状和进行中的事件写进提示词。</small></span><input type="checkbox" data-setting="world.eventInject"></label><label class="dai-setting-row"><span><b>现状注入字数上限</b><small>0 或留空＝不限制（默认）：台账里有的都进提示词；填了正数才超预算丢事件、保住时钟。</small></span><input type="number" min="0" step="100" data-setting="world.eventBudget"></label></div><div class="dai-settings-card"><div class="dai-card-heading"><b>世界时间与现状</b><small>随每轮生成自动更新；点数值旁的 ✎ 就地修正。</small></div><div class="dai-world-tiles"><div class="dai-world-tile"><span class="dai-world-tile-label">天数</span><b class="dai-world-tile-value" data-world-tile="day">—</b><small class="dai-world-tile-sub" data-world-tile-sub="clock"></small></div><div class="dai-world-tile"><span class="dai-world-tile-label">时期</span><b class="dai-world-tile-value" data-world-tile="era">—</b><button type="button" class="dai-world-tile-edit" data-world-tile-edit="era" title="修改时期">✎</button><span class="dai-world-tile-editor" data-world-tile-editor="era" hidden><input type="text" data-world-info="era" placeholder="如 萧家废物时期"><button type="button" class="dai-secondary-button" data-world-info-set="era">确定</button></span></div><div class="dai-world-tile"><span class="dai-world-tile-label">所在地</span><b class="dai-world-tile-value" data-world-tile="location">—</b><button type="button" class="dai-world-tile-edit" data-world-tile-edit="location" title="修改所在地">✎</button><span class="dai-world-tile-editor" data-world-tile-editor="location" hidden><input type="text" data-world-info="location" placeholder="如 乌坦城"><button type="button" class="dai-secondary-button" data-world-info-set="location">确定</button></span></div><div class="dai-world-tile"><span class="dai-world-tile-label">天气</span><b class="dai-world-tile-value" data-world-tile="weather">—</b><button type="button" class="dai-world-tile-edit" data-world-tile-edit="weather" title="修改天气">✎</button><span class="dai-world-tile-editor" data-world-tile-editor="weather" hidden><input type="text" data-world-info="weather" placeholder="如 晴"><button type="button" class="dai-secondary-button" data-world-info-set="weather">确定</button></span></div><div class="dai-world-tile"><span class="dai-world-tile-label">名声</span><b class="dai-world-tile-value" data-world-tile="reputation">—</b><button type="button" class="dai-world-tile-edit" data-world-tile-edit="reputation" title="修改名声">✎</button><span class="dai-world-tile-editor" data-world-tile-editor="reputation" hidden><input type="text" data-world-info="reputation" placeholder="如 乌坦城小有名气"><button type="button" class="dai-secondary-button" data-world-info-set="reputation">确定</button></span></div><div class="dai-world-tile"><span class="dai-world-tile-label">通缉度</span><b class="dai-world-tile-value" data-world-tile="wanted">—</b><button type="button" class="dai-world-tile-edit" data-world-tile-edit="wanted" title="修改通缉度">✎</button><span class="dai-world-tile-editor" data-world-tile-editor="wanted" hidden><input type="text" data-world-info="wanted" placeholder="如 被米特尔家族记恨"><button type="button" class="dai-secondary-button" data-world-info-set="wanted">确定</button></span></div></div><div class="dai-turn-actions"><button type="button" class="dai-secondary-button" data-world-advance="1">推进 1 天</button><button type="button" class="dai-secondary-button" data-world-advance="7">推进 7 天</button><input type="number" min="1" max="365" step="1" data-world-days placeholder="天数" aria-label="自定义推进天数"><button type="button" class="dai-secondary-button" data-world-advance-custom>推进</button></div><label class="dai-setting-row"><span><b>改为第几天</b><small>直接设定时钟，用于修正跳变。</small></span><span class="dai-setting-inline"><input type="number" min="1" max="99999" step="1" data-world-setday placeholder="如 30"><button type="button" class="dai-secondary-button" data-world-setday-apply>设定</button></span></label><label class="dai-setting-row"><span><b>世界氛围</b><small>决定模型投放事件的频率和烈度。</small></span><span class="dai-segmented"><span class="dai-world-tension" data-world-tension-display role="status"></span><button type="button" class="dai-segmented-button" data-world-tension="calm">平静</button><button type="button" class="dai-segmented-button" data-world-tension="rising">升温</button><button type="button" class="dai-segmented-button" data-world-tension="storm">风波</button></span></label></div>
@@ -10725,7 +10900,7 @@ function createSettingsPanel() {
                     </section>
                     <section class="dai-settings-page" data-settings-section="self" role="tabpanel" hidden>
                         <div class="dai-page-heading"><h3>纳戒</h3><p>主角自身与随身之物的总账：身份、境界、功法斗技、装备栏、行囊、制作台、目标约定。生成结束后由决定模型读剧情记账，脚本逐条校验执行；这里也能手动改，与模型走同一套规则。条目点开看完整资料，添加表单收进了弹窗。</p></div>
-                        <div class="dai-settings-card"><div class="dai-feature-toggle"><span class="dai-feature-icon" aria-hidden="true">${daiIcon("ring")}</span><span><b>启用纳戒</b><small>关闭后不记账、不注入；已记下的内容仍留在聊天存档里。</small></span><input type="checkbox" data-setting="enableSelfLedger"></div><label class="dai-setting-row dai-setting-toggle"><span><b>把纳戒写进正文提示词</b><small>生成前把主角自身状态写进提示词，正文必须与之保持一致。</small></span><input type="checkbox" data-setting="self.inject"></label><label class="dai-setting-row"><span><b>注入字数上限</b><small>0 或留空＝不限制（默认）：纳戒里有的都进提示词；填了正数才从目标、进行中炼制、行囊往上丢，身份境界永远保留。</small></span><input type="number" min="0" step="100" data-setting="self.injectBudget"></label><label class="dai-setting-row dai-setting-toggle"><span><b>镜像到龙血玄黄数据库</b><small>把纳戒与世界台账同步写进「龙血玄黄·数据库」的表格（表=账本，面板=前端）；没装该脚本时自动停用，照旧存聊天档案。</small></span><input type="checkbox" data-setting="enableDbBridge"></label><p class="dai-turn-result" data-self-dbbridge></p></div><details class="dai-settle-category"><summary><span class="dai-feature-icon" aria-hidden="true">${daiIcon("flame")}</span><span><b>初始化主角档案（MVU）</b><small>开局填一次，默认收起：写入纳戒账本，并同步 MVU 变量（stat_data.斗破纳戒）与数据库表；留空的项保持原样不动。</small></span></summary><div class="dai-settle-category-body"><div class="dai-setting-grid"><label class="dai-setting-row"><span><b>姓名</b></span><input type="text" data-self-init="name"></label><label class="dai-setting-row"><span><b>性别</b></span><select data-self-init="gender"><option value="">（不填）</option><option>男</option><option>女</option></select></label><label class="dai-setting-row"><span><b>年龄</b></span><input type="text" data-self-init="age" placeholder="如 15 / 十五岁"></label><label class="dai-setting-row"><span><b>出身</b></span><input type="text" data-self-init="origin" placeholder="如 萧家 / 青山镇"></label><label class="dai-setting-row"><span><b>斗气属性</b></span><input type="text" data-self-init="attribute" placeholder="火/风/雷/无属性…"></label><label class="dai-setting-row"><span><b>境界</b></span><input type="text" data-self-init="realm" placeholder="斗之气/斗者…"></label><label class="dai-setting-row"><span><b>段位</b></span><input type="text" data-self-init="stage" placeholder="三段/一星…"></label><label class="dai-setting-row"><span><b>金币</b></span><input type="number" data-self-init="gold" min="0" max="999999999" step="1" placeholder="初始身家"></label></div><div class="dai-turn-actions"><button type="button" class="dai-button" data-self-init-run>初始化并同步 MVU</button><span class="dai-turn-result" data-self-init-status role="status">还没初始化。</span></div></div></details>
+                        <div class="dai-settings-card"><div class="dai-feature-toggle"><span class="dai-feature-icon" aria-hidden="true">${daiIcon("ring")}</span><span><b>启用纳戒</b><small>关闭后不记账、不注入；已记下的内容仍留在聊天存档里。</small></span><input type="checkbox" data-setting="enableSelfLedger"></div><label class="dai-setting-row dai-setting-toggle"><span><b>把纳戒写进正文提示词</b><small>生成前把主角自身状态写进提示词，正文必须与之保持一致。</small></span><input type="checkbox" data-setting="self.inject"></label><label class="dai-setting-row"><span><b>注入字数上限</b><small>0 或留空＝不限制（默认）：纳戒里有的都进提示词；填了正数才从目标、进行中炼制、行囊往上丢，身份境界永远保留。</small></span><input type="number" min="0" step="100" data-setting="self.injectBudget"></label><label class="dai-setting-row dai-setting-toggle"><span><b>镜像到龙血玄黄数据库</b><small>把纳戒与世界台账同步写进「龙血玄黄·数据库」的表格（表=账本，面板=前端）；没装该脚本时自动停用，照旧存聊天档案。</small></span><input type="checkbox" data-setting="enableDbBridge"></label><p class="dai-turn-result" data-self-dbbridge></p></div><details class="dai-settle-category"><summary><span class="dai-feature-icon" aria-hidden="true">${daiIcon("flame")}</span><span><b>初始化主角档案（MVU）</b><small>开局填一次，默认收起：写入纳戒账本，并同步 MVU 变量（stat_data.斗破纳戒）与数据库表；留空的项保持原样不动。</small></span></summary><div class="dai-settle-category-body"><div class="dai-setting-grid"><label class="dai-setting-row"><span><b>姓名</b></span><input type="text" data-self-init="name"></label><label class="dai-setting-row"><span><b>性别</b></span><select data-self-init="gender"><option value="">（不填）</option><option>男</option><option>女</option></select></label><label class="dai-setting-row"><span><b>年龄</b></span><input type="text" data-self-init="age" placeholder="如 15 / 十五岁"></label><label class="dai-setting-row"><span><b>种族</b></span><input type="text" data-self-init="race" placeholder="如 人族 / 魔族"></label><label class="dai-setting-row"><span><b>出身</b></span><input type="text" data-self-init="origin" placeholder="如 萧家 / 青山镇"></label><label class="dai-setting-row"><span><b>所属</b></span><input type="text" data-self-init="affiliation" placeholder="如 萧家 / 迦南学院"></label><label class="dai-setting-row"><span><b>斗气属性</b></span><input type="text" data-self-init="attribute" placeholder="火/风/雷/无属性…"></label><label class="dai-setting-row"><span><b>天赋</b></span><input type="text" data-self-init="talent" placeholder="如 斗之气三段 / 炼药亲和"></label><label class="dai-setting-row"><span><b>外貌</b></span><input type="text" data-self-init="appearance" placeholder="如 身形清瘦、背玄重尺"></label><label class="dai-setting-row"><span><b>境界</b></span><input type="text" data-self-init="realm" placeholder="斗之气/斗者…"></label><label class="dai-setting-row"><span><b>段位</b></span><input type="text" data-self-init="stage" placeholder="三段/一星…"></label><label class="dai-setting-row"><span><b>金币</b></span><input type="number" data-self-init="gold" min="0" max="999999999" step="1" placeholder="初始身家"></label></div><div class="dai-turn-actions"><button type="button" class="dai-button" data-self-init-run>初始化并同步 MVU</button><span class="dai-turn-result" data-self-init-status role="status">还没初始化。</span></div></div></details>
                         <div class="dai-settings-card">
                             <div class="dai-self-tabs" role="tablist">
                                 <button type="button" class="dai-self-tab is-active" data-self-tab="profile">基本信息</button>
@@ -11247,7 +11422,7 @@ function createSettingsPanel() {
             const selfSection = panel.querySelector('[data-settings-section="self"]');
             const readInit = key => selfSection?.querySelector(`[data-self-init="${key}"]`)?.value?.trim() ?? '';
             const ops = [];
-            for (const field of ['name', 'gender', 'age', 'origin', 'attribute']) {
+            for (const field of ['name', 'gender', 'age', 'race', 'origin', 'affiliation', 'attribute', 'talent', 'appearance']) {
                 const text = readInit(field);
                 if (text) ops.push({ op: 'setProfile', field, text });
             }
@@ -14701,20 +14876,47 @@ async function scanWorldbookNames(panel) {
  * 否则同一段设定会从两条路各进一次提示词。
  */
 function splitPluginEntries(result) {
+    /** 系统协议条目（MVU 初始化/更新规则、ACU 数据库表）：绝不进原著设定库，防止泄漏进 doupo_facts。 */
+    const isSystemComment = comment => {
+        const label = typeof comment === 'string' ? comment.trim() : '';
+        return Boolean(label && (label.startsWith('[initvar]') || label.startsWith('[mvu_update]') || label.includes('TavernDB-ACU')));
+    };
     const entries = Array.isArray(result?.entries) ? result.entries : [];
-    const data = entries.filter(entry => entry.native !== true);
-    const native = entries.filter(entry => entry.native === true);
     const raw = result?.raw && typeof result.raw === 'object' ? result.raw : {};
-    const rawData = Object.values(raw).filter(item => item && item.disable === true);
+    const rawByUid = new Map();
+    for (const [key, item] of Object.entries(raw)) {
+        if (!item || typeof item !== 'object') continue;
+        const uid = item.uid !== undefined && item.uid !== null ? String(item.uid) : String(key);
+        rawByUid.set(uid, item);
+    }
+    const isSystem = entry => {
+        const rawItem = rawByUid.get(String(entry?.id ?? entry?.uid ?? ''));
+        return isSystemComment(rawItem?.comment ?? entry?.comment ?? entry?.name);
+    };
+    const data = entries.filter(entry => entry.native !== true && !isSystem(entry));
+    const native = entries.filter(entry => entry.native === true);
+    const rawData = Object.values(raw).filter(item => item && item.disable === true && !isSystemComment(item.comment));
     return { data, native, rawData };
 }
 
 let worldbookLoadSequence = 0;
 
 async function syncWorldbookIndex() {
-    const name = typeof currentSettings().setting?.worldbook === 'string' ? currentSettings().setting.worldbook.trim() : '';
+    const configured = typeof currentSettings().setting?.worldbook === 'string' ? currentSettings().setting.worldbook.trim() : '';
+    let boundBook = '';
+    if (!configured) {
+        try {
+            const context = getHostContext();
+            const character = typeof resolveCurrentCharacter === 'function'
+                ? resolveCurrentCharacter(context)
+                : context?.characters?.[Number(context?.characterId)];
+            const bound = character?.data?.extensions?.world ?? character?.extensions?.world;
+            if (typeof bound === 'string') boundBook = bound.trim();
+        } catch { /* 读取角色绑定世界书失败时保持空 */ }
+    }
+    const name = configured || boundBook;
     const sequence = ++worldbookLoadSequence;
-    const current = () => sequence === worldbookLoadSequence && name === String(currentSettings().setting?.worldbook ?? '').trim();
+    const current = () => sequence === worldbookLoadSequence && configured === String(currentSettings().setting?.worldbook ?? '').trim();
     agentSettingSupply.clear();
     agentFactsIndex.load({ entries: [] });
     lastWorldbookNative = 0;

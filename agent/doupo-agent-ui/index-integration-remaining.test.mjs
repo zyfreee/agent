@@ -89,6 +89,8 @@ test('OPT-023 settlement clips future sections through the shared volume trimmer
         currentVolumeForWorld: () => 1, trimToVolume, buildSettleResultUser: value => JSON.stringify(value), readInjectedChannelTexts: () => [],
         SETTLE_CATEGORIES: [], settleScopeKey: () => 'A', currentSettings: () => ({}), worldDay: () => 1,
         globalReadFloors: () => 4,
+        // v1.47 四档判定强度：collectSettleMaterials 末尾要按档位拼运行契约，这里给「普通」档。
+        settleTierRules: () => ({ tier: 'normal', label: '普通', dice: true, summary: '只查合理性' }),
     });
     const collect = await run;
     const result = await collect([{ is_user: true, mes: '查看药材' }]); assert.match(result.user, /当前可知/); assert.doesNotMatch(result.user, /未来秘密/);

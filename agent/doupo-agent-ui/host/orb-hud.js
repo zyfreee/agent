@@ -21,6 +21,7 @@ import { impactMarkHits } from '../impact/impact-executor.js';
 export const ORB_ITEMS = Object.freeze([
     Object.freeze({ id: 'overview', icon: '⌂', title: '总控', hint: '模块开关与最近任务' }),
     Object.freeze({ id: 'world', icon: '◌', title: '世界运转', hint: '时间、势力与事件' }),
+    Object.freeze({ id: 'map', icon: '⌘', title: '舆图', hint: '斗气大陆全图与所在地' }),
     Object.freeze({ id: 'self', icon: '◉', title: '纳戒', hint: '主角自身与随身之物' }),
     Object.freeze({ id: 'memory', icon: '✧', title: '记忆存储', hint: '大小记忆与本轮注入' }),
     Object.freeze({ id: 'npcledger', icon: '☰', title: '人物簿', hint: '人物档案与好感' }),
@@ -1283,11 +1284,39 @@ export function buildNpcDecisionPanel({ reachout = [], reachoutStatus = null, ch
     };
 }
 
-/** 一次折好十四个信息窗；输入缺哪块，哪个窗就是“暂无”状态。每个功能各吃各的输入包，互不撞字段。 */
+/** 舆图：不在这里画图（图是全屏浮层，要 DOM），这里只报位置与家底。 */
+export function buildMapPanel(snap) {
+    const s = snap && typeof snap === 'object' ? snap : null;
+    if (!s || !s.totalMains) {
+        return { title: '舆图', icon: '⌘', summary: '舆图数据还没接上，重开一次信息窗即可。', rows: [], lists: [] };
+    }
+    const here = [s.main, s.sub].filter(Boolean).join(' · ') || '斗气大陆';
+    const rows = capRows([
+        row('此刻所在', s.hereName || EMPTY),
+        row('所属地界', here),
+        row('主域', `${s.totalMains} 块`),
+        row('子域', `${s.totalSubs} 块`),
+        row('地标', `${s.totalPois} 处`),
+    ]);
+    const near = (s.near || []).slice(0, 6).map(p => entry(p.n, [p.s, p.m].filter(Boolean).join(' · '), '', { kind: 'map-poi', id: String(p.i) }));
+    const mains = (s.mains || []).map(m => entry(m.n, `${m.subs} 子域 · ${m.pois} 地标`, `约 ${m.a} 平方里`));
+    return {
+        title: '舆图', icon: '⌘',
+        summary: `身在${s.hereName || '斗气大陆'}（${here}），近旁 ${(s.near || []).length} 处地标。点「开图」看全图。`,
+        rows,
+        lists: [
+            ...(near.length ? [list('近旁地标', '', near)] : []),
+            list('主域', '暂无', mains),
+        ],
+    };
+}
+
+/** 一次折好十五个信息窗；输入缺哪块，哪个窗就是“暂无”状态。每个功能各吃各的输入包，互不撞字段。 */
 export function buildOrbPanels(input = {}) {
     return {
         overview: buildOverviewPanel(input),
         world: buildWorldPanel(input.world),
+        map: buildMapPanel(input.map),
         self: buildSelfPanel(input.self),
         memory: buildMemoryPanel(input.memory),
         npc: buildNpcDecisionPanel(input.npc ?? {}),

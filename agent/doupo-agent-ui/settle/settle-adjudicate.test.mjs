@@ -39,10 +39,12 @@ test('exports retain fixed channels/labels while adding actual inventory fields'
     assert.equal(SETTLE_FIELD_LABELS.hp, '生命');
     assert.equal(SETTLE_FIELD_LABELS.items, '物品');
     assert.equal(SETTLE_CATEGORY_LABELS.cultivation, '修炼判定');
-    for (const token of ['只输出 JSON', 'actions', 'evidence', 'dependsOn', 'itemId', 'category', 'allowNegative', '九段/九星圆满', '≤1000', '≤500', '≤300', '≤200', '≤100', '≤50', '24', 'ruleCategory']) assert.ok(SETTLE_RESULT_PROMPT.includes(token), token);
+    for (const token of ['只输出 JSON', 'actions', 'evidence', 'dependsOn', 'itemId', 'category', 'allowNegative', '九段/九星圆满', '≤1000', '≤500', '≤300', '≤200', '≤100', '≤50', 'ruleCategory']) assert.ok(SETTLE_RESULT_PROMPT.includes(token), token);
     assert.deepEqual(SETTLE_RESULT_JSON_SCHEMA.required, ['version', 'actions']);
-    assert.equal(SETTLE_RESULT_JSON_SCHEMA.properties.actions.maxItems, 6);
-    assert.equal(SETTLE_RESULT_JSON_SCHEMA.properties.actions.items.properties.effects.maxItems, 8);
+    // v1.46：行动数与整轮效果数上限已按用户要求去掉，schema 不再有 maxItems。
+    assert.equal(SETTLE_RESULT_JSON_SCHEMA.properties.actions.maxItems, undefined);
+    assert.equal(SETTLE_RESULT_JSON_SCHEMA.properties.actions.items.properties.dependsOn.maxItems, undefined);
+    assert.equal(SETTLE_RESULT_JSON_SCHEMA.properties.actions.items.properties.effects.maxItems, 12);
 });
 test('full snapshot uses runtime snapshot rather than status item counts, never manufactures values or IDs', () => {
     const source = { realm: { realm: '斗者', stage: '三星' }, gold: 0, items: Array.from({ length: 100 }, (_, i) => ({ id: `b${i}`, name: `药材${i}`, category: '药材', count: i + 1 })), techniques: [{ id: 't1', name: '焚诀' }], log: ['not-needed'] };
@@ -139,20 +141,21 @@ test('malformed/foreign effects block their entire action rather than retaining 
         assert.ok(!renderSettleInjection(reviewed).includes('秘密成功文案'));
     }
 });
-test('actions over six and total effects over 24 block entire response with diagnostics', () => {
-    for (const actions of [Array.from({ length: 7 }, (_, i) => action(`a${i}`, `付${i}金币`)), Array.from({ length: 4 }, (_, i) => action(`a${i}`, `付${i}金币`, { effects: Array.from({ length: 7 }, (_, j) => gold(j + 1)) }))]) {
+// v1.46（用户 m13070「这个行动上限给我去掉」）：一轮写七件事不再整轮作废。
+test('many actions and many total effects no longer block the whole response', () => {
+    // 第二种：4 个行动各 7 条金币收入效果（旧规则整轮 24 条超限会全废）。
+    for (const actions of [Array.from({ length: 7 }, (_, i) => action(`a${i}`, `付${i}金币`)), Array.from({ length: 4 }, (_, i) => action(`a${i}`, `收到${i}金币`, { outcome: '金币收入到账', effects: Array.from({ length: 7 }, (_, j) => gold(j + 1)) }))]) {
         const result = parsed(actions);
-        assert.equal(result.status, 'invalid');
-        assert.ok(result.diagnostics.some(row => row.fatal));
+        assert.notEqual(result.status, 'invalid');
+        assert.ok(!result.diagnostics.some(row => row.fatal));
+        assert.equal(result.actions.length, actions.length, '行动数不再被截断');
         const reviewed = reviewSettleEffects(result, state(), { input: actions.map(row => row.evidence).join('') });
-        assert.equal(reviewed.effects.length, 0);
-        assert.equal(reviewed.status, 'blocked');
-        assert.ok(reviewed.actions.every(row => !row.approved));
+        assert.ok(reviewed.actions.every(row => row.approved));
     }
 });
 test('per-action effect overflow blocks that whole action but not independent later actions', () => {
     const result = review([
-        action('a1', '第一份收入', { outcome: '超量尾部成功文案', effects: Array.from({ length: 9 }, (_, i) => gold(i + 1)) }),
+        action('a1', '第一份收入', { outcome: '超量尾部成功文案', effects: Array.from({ length: 13 }, (_, i) => gold(i + 1)) }),
         action('a2', '付十金币'),
     ]);
     assert.equal(result.actions[0].approved, false);
@@ -301,8 +304,13 @@ test('no-ID acquisition maps only a unique existing identity; genuinely new item
     assert.deepEqual(fresh.expectedState.inventory, []);
     assert.ok(fresh.actions[0].consequences.some(value => value.includes('仅作文字后果')));
     assert.ok(!JSON.stringify(fresh).includes('new-item-'));
+    // v1.46：物品名不在原文里也只降级成文字后果，不再整条行动作废（账本仍然不入账）。
     const invented = review([action('a1', '买药', { outcome: '买到凝气丸', effects: [item(1, { type: 'add', itemId: '', name: '凝气丸' })] })]);
-    assert.equal(invented.actions[0].approved, false);
+    assert.equal(invented.actions[0].approved, true);
+    assert.equal(invented.effects.length, 0);
+    assert.deepEqual(invented.expectedState.inventory, []);
+    assert.ok(invented.actions[0].consequences.some(value => value.includes('来源为本轮叙述的归纳')));
+    assert.ok(!JSON.stringify(invented).includes('new-item-'));
 });
 test('unknown inventory and malformed records never imply available stock', () => {
     const rows = [action('a1', '服药', { category: 'alchemy', effects: [item(1)], outcome: '药力回暖' })];
@@ -311,13 +319,24 @@ test('unknown inventory and malformed records never imply available stock', () =
 });
 
 // Category permissions, unknown statistics and realm invariants.
-test('without actual hp/douqi/reputation no precise effects or numeric prose survive', () => {
+// v1.46：账本没有 hp/douqi/reputation 时，数值效果降级为文字后果、行动照常通过
+// （以前整条行动作废，玩家打架十场十场都不算数）。
+test('without actual hp/douqi/reputation numeric effects degrade to prose but action survives', () => {
     for (const field of ['hp', 'douqi', 'reputation']) {
         const result = review([action('a1', '战斗', { category: 'combat', outcome: '秘密胜出', effects: [{ targetId: 'player', field, type: 'add', value: -10, allowNegative: true, reason: '交手' }] })]);
-        assert.equal(result.effects.length, 0);
-        assert.ok(!renderSettleInjection(result).includes('秘密胜出'));
+        assert.equal(result.effects.length, 0, `${field} 不进精确账本`);
+        assert.equal(result.actions[0].approved, true, `${field} 缺当前值不再作废整条行动`);
+        assert.ok(result.actions[0].consequences.some(text => text.includes('仅作文字后果')), `${field} 降级为文字后果`);
+        assert.ok(renderSettleInjection(result).includes('秘密胜出'), `${field} 结果文案保留`);
     }
-    for (const outcome of ['生命恢复20点', '斗气 +25', '声望增长50', '生命恢复三成']) assert.equal(review([action('a1', '服药', { category: 'alchemy', outcome, effects: [] })]).actions[0].approved, false, outcome);
+    // v1.47：精确数值文案在「普通」档只降级不拦（用户口径：数值不做严格把控），
+    // 「困难/地狱」档才拦。
+    for (const outcome of ['生命恢复20点', '斗气 +25', '声望增长50']) {
+        assert.equal(review([action('a1', '服药', { category: 'alchemy', outcome, effects: [] })]).actions[0].approved, true, `${outcome} 普通档放行`);
+        assert.equal(review([action('a1', '服药', { category: 'alchemy', outcome, effects: [] })], '服药', state(), { tier: 'hard' }).actions[0].approved, false, `${outcome} 困难档拦截`);
+    }
+    // 中文数词是程度词，不是精确数值，必须放行。
+    for (const outcome of ['生命恢复三成', '斗气消耗三成', '斗气恢复了七八成', '斗气只剩下两成']) assert.equal(review([action('a1', '服药', { category: 'alchemy', outcome, effects: [] })]).actions[0].approved, true, outcome);
     const narrative = review([action('a1', '服药', { category: 'alchemy', outcome: '药力回暖，气息逐渐平复', effects: [item(1)], consequences: ['伤势有所缓解，不代表数值已恢复'] })]);
     assert.equal(narrative.actions[0].approved, true);
 });
@@ -443,10 +462,17 @@ test('hostile oversized metadata passes through in full (no bounds anywhere)', (
     assert.ok(JSON.stringify(context).length > 5000, '不再有任何总预算');
 });
 test('explicit precision in reverse word order and split actual-stat effects cannot bypass review', () => {
-    for (const outcome of ['恢复20点生命', '恢复20斗气', '增加50声望', '生命恢复二十']) assert.equal(review([action('a1', '服药', { outcome, effects: [] })]).actions[0].approved, false, outcome);
+    // v1.47：无账本数值的精确文案在「普通」档只降级为文字后果，不拦行动；
+    // 「困难/地狱」档（precision:'block'）才拦。
+    for (const outcome of ['恢复20点生命', '恢复20斗气', '增加50声望', '生命恢复二十']) {
+        assert.equal(review([action('a1', '服药', { outcome, effects: [] })]).actions[0].approved, true, `${outcome} 普通档放行`);
+        assert.equal(review([action('a1', '服药', { outcome, effects: [] })], '服药', state(), { tier: 'hard' }).actions[0].approved, false, `${outcome} 困难档拦截`);
+    }
     const snapshot = { ...state(), player: { ...state().player, hp: 100 } };
     const effects = [150, 151].map(value => ({ targetId: 'player', field: 'hp', type: 'add', value, reason: '药力' }));
-    assert.equal(review([action('a1', '服药', { category: 'alchemy', outcome: '气息回暖', effects })], '服药', snapshot).actions[0].approved, false);
+    // 有真账本（hp:100）时，拆条绕过限幅是「困难」档才查的事——
+    // 普通档按用户口径不把控数值（m13556），所以这里只断言困难档拦。
+    assert.equal(review([action('a1', '服药', { category: 'alchemy', outcome: '气息回暖', effects })], '服药', snapshot, { tier: 'hard' }).actions[0].approved, false);
 });
 test('explicit realm success or precise money prose cannot omit or contradict effects', () => {
     for (const outcome of ['突破到斗王二星', '晋升为斗王二星', '升至斗王二星']) {
@@ -519,7 +545,7 @@ const die = value => (value - 1) / 20 + 0.01;
 const sequence = values => { let index = 0; return () => values[Math.min(index++, values.length - 1)]; };
 
 test('v2 contract documents difficulty/modifiers/structured consequences and schema accepts both shapes', () => {
-    for (const token of ['difficulty', 'modifiers', '掷 d20', '只降不升', 'grudge', 'exposure', '保底条目']) assert.ok(SETTLE_RESULT_PROMPT.includes(token), token);
+    for (const token of ['difficulty', 'modifiers', '掷 d20', '掷出成功会升为 success', 'grudge', 'exposure', '保底条目']) assert.ok(SETTLE_RESULT_PROMPT.includes(token), token);
     const actionSchema = SETTLE_RESULT_JSON_SCHEMA.properties.actions.items.properties;
     assert.deepEqual(actionSchema.difficulty.enum, ['controlled', 'standard', 'risky', 'desperate']);
     assert.equal(actionSchema.modifiers.items.required.includes('reason'), true);
@@ -551,7 +577,7 @@ test('review with dice downgrades success to failure, keeps only costs, and rend
     const result = review(
         [action('a1', '付十金币', { difficulty: 'standard', outcome: '付完钱买到了药', consequences: ['拿到了药'], effects: [gold(10, { reason: '捡了钱' }), gold(-10)] })],
         '付十金币', state(),
-        { dice: { rng: sequence([die(6)]) } },
+        { dice: { rng: sequence([die(4)]) } },
     );
     assert.equal(result.actions[0].approved, true, '代价效果照常通过审核');
     assert.equal(result.actions[0].status, 'failure');
@@ -559,11 +585,11 @@ test('review with dice downgrades success to failure, keeps only costs, and rend
     assert.ok(!renderSettleInjection(result).includes('付完钱买到了药'), '被推翻的成功叙事不得进入注入');
     assert.deepEqual(result.expectedState.player.gold, 110, '只留支出');
     const injected = renderSettleInjection(result);
-    assert.ok(injected.includes('判定：掷骰 6+0 对难度 11（常规）→ 失败'), injected);
+    assert.ok(injected.includes('判定：掷骰 4+0 对难度 9（常规）→ 失败'), injected);
     assert.ok(injected.includes('[failure]'));
     assert.equal(result.diceRolled, 1);
     assert.equal(result.diceOverridden, 1);
-    assert.equal(result.oracle, null, '波折但变数未掷中：sequence 耗尽重复首值 0.26 ≥ 0.25');
+    assert.ok(result.oracle, '掷骰翻成失败即算波折，变数照常掷（rng 0.16 < 0.25 命中）');
 });
 
 test('review with dice downgrades to partial and guarantees a visible cost', () => {
